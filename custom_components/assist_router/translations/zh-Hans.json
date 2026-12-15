@@ -1,0 +1,1 @@
+{"config":{"step":{"user":{"title":"中文语音分流","description":"复用 LiteLLM 中的 DeepSeek 密钥，在 api.deepseek.com 处理问答和模糊表达。调用可能产生费用。","data":{"search":"允许以「联网查」开头时使用付费搜索"}}},"abort":{"provider":"请配置唯一一个带密钥的 https://api.deepseek.com LiteLLM 服务。","already_configured":"已配置。"}}}

@@ -1,0 +1,10 @@
+{
+  "domain": "assist_router",
+  "name": "Assist Router",
+  "codeowners": ["@a451989195"],
+  "config_flow": true,
+  "dependencies": ["conversation"],
+  "documentation": "https://github.com/a451989195/ha-assist-router",
+  "iot_class": "cloud_polling",
+  "version": "1.0.0"
+}
