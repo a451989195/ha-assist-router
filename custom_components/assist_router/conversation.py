@@ -16,7 +16,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from . import provider
 from .rules import ROOM, clean, names, route
-from .proposals import CHAT, PLAN, catalog, question, validate
+from .proposals import CHAT, PLAN, catalog, conflict, question, validate
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -82,9 +82,11 @@ class Router(conversation.ConversationEntity):
             return decision if isinstance(decision, dict) else None
         return answer.strip() if answer and "DSML" not in answer else None
 
-    def remember(self, key, last=None, history=None, room=None, pending=None):
+    def remember(
+        self, key, last=None, history=None, room=None, pending=None, clarifying=False
+    ):
         deadline = monotonic() + 300
-        self.sessions[key] = (deadline, last, history or [], room, pending)
+        self.sessions[key] = (deadline, last, history or [], room, clarifying, pending)
 
         def expire():
             if self.sessions.get(key, (None,))[0] == deadline:
@@ -98,8 +100,8 @@ class Router(conversation.ConversationEntity):
         key = (u.context.user_id, u.device_id, u.satellite_id, cid)
         now = monotonic()
         self.sessions = {k: v for k, v in self.sessions.items() if v[0] > now}
-        _, last, history, room, pending = self.sessions.pop(
-            key, (0, None, [], None, None)
+        _, last, history, room, clarifying, pending = self.sessions.pop(
+            key, (0, None, [], None, False, None)
         )
 
         def reply(text, follow=False):
@@ -122,15 +124,11 @@ class Router(conversation.ConversationEntity):
             self.options.get("search", False)
             and self.options.get("auto_search", False),
         )
-        if (
-            action == "room"
-            and history
-            and history[-1]["content"].endswith(("？", "?"))
-        ):
+        if clarifying and action == "room":
             action = "ask"
         if action == "room":
             self.remember(key, room=target)
-            return reply("本轮按" + target + "理解，请说设备和操作。")
+            return reply("本轮按" + target + "理解，请说设备和操作。", True)
         try:
             if action == "local":
                 native = await conversation.async_converse(
@@ -215,6 +213,26 @@ class Router(conversation.ConversationEntity):
                 else:
                     if not items:
                         return reply("没有可用的授权设备，未操作。")
+
+                    def clarify(answer):
+                        message = "未操作。" + answer
+                        self.remember(key, None, record(message), room, clarifying=True)
+                        return reply(message, True)
+
+                    if "主谓" in u.text and re.search("灯|调暗|调亮|亮度", u.text):
+                        if any(i.label.startswith("主卫") for i in items):
+                            return clarify("您说的是主卫吗？请说完整的房间和灯名。")
+                        return clarify("请再说一次房间和灯名？")
+                    request = names(u.text)
+                    named = [i for i in items if i.label == request]
+                    if clarifying and named:
+                        request = history[-2]["content"] + "，" + request
+                    else:
+                        named = [i for i in items if i.label in request]
+                    if len(named) == 1 and named[0].info["state"] == "off":
+                        problem = conflict(request, named[0], "status")
+                        if problem and not problem.endswith("？"):
+                            return reply(problem)
                     context = dict(
                         request=u.text,
                         room=room,
@@ -253,12 +271,17 @@ class Router(conversation.ConversationEntity):
                             return reply(
                                 "没有操作设备。请说明要操作哪台设备和具体动作。"
                             )
-                        self.remember(key, None, record(answer), room)
-                        return reply("未操作。" + answer, True)
+                        return clarify(answer)
                     item, op = plan
                     user = await self.hass.auth.async_get_user(u.context.user_id)
                     if item not in catalog(self.hass, user):
                         return reply("设备或权限已变化，未操作。")
+                    if len(named) == 1 and named[0] != item:
+                        return clarify("请再说一次设备名和操作？")
+                    if problem := conflict(request, item, op):
+                        if problem.endswith("？"):
+                            return clarify(problem)
+                        return reply(problem)
                     if op == "status":
                         status = item.info["state"]
                         word = {
@@ -267,7 +290,9 @@ class Router(conversation.ConversationEntity):
                             "open": "已打开",
                             "closed": "已关闭",
                         }.get(status, status)
-                        return reply(item.label + word)
+                        answer = item.label + word
+                        self.remember(key, history=record(answer))
+                        return reply(answer)
                     prompt = question(item, op)
                     self.remember(
                         key, last, record(prompt), room, (monotonic() + 45, item, op)
@@ -324,11 +349,15 @@ class Router(conversation.ConversationEntity):
                 return reply("，".join(results))
             state = states[target]
             if action == "status":
-                if last and last[0] == target and last[2] == state.last_updated:
-                    self.remember(key, last=last, room=room)
-                return reply(
-                    lights[target] + ("开着" if state.state == "on" else "关着")
+                answer = lights[target] + ("开着" if state.state == "on" else "关着")
+                same = last and last[0] == target and last[2] == state.last_updated
+                self.remember(
+                    key,
+                    last=last if same else None,
+                    history=record(answer),
+                    room=room if same else None,
                 )
+                return reply(answer)
             if confirmed and (
                 confirmed.updated != state.last_updated
                 or confirmed not in catalog(self.hass, user)
@@ -342,7 +371,9 @@ class Router(conversation.ConversationEntity):
             if action in ("restore", "initial"):
                 action, level = last[1] if action == "restore" else last[3]
             elif action in ("up", "down") or isinstance(action, int):
-                if state.state != "on" or not isinstance(value, int):
+                if state.state == "off":
+                    return reply(lights[target] + "现在关着，请先开灯再调亮度。")
+                if not isinstance(value, int):
                     return reply("请先打开支持调光的灯。")
                 level = (
                     round(action * 2.55)

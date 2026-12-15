@@ -463,3 +463,85 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.r.model.call_args.args[2]), 2)
         await self.say("确认")
         self.call.assert_not_called()
+
+    async def test_room_mishearing_and_correction(self):
+        self.s.name = "主卫灯组"
+        other = NS(**{**vars(self.s), "name": "主卧灯组", "entity_id": "light.b"})
+        self.r.hass.states.async_all.return_value = [self.s, other]
+        result = await self.say("主谓的灯调暗点")
+        self.assertTrue(result.continue_conversation)
+        self.r.model.assert_not_called()
+        await self.say("主卫灯组")
+        self.assertEqual(self.r.model.call_args.args[1], "plan")
+        self.assertEqual(self.r.model.call_args.args[2][0]["content"], "主谓的灯调暗点")
+        self.call.assert_not_called()
+        await self.say("确认")
+        self.call.assert_awaited_once()
+
+    async def test_wrong_room_or_direction(self):
+        for text in ("客厅灯有点刺眼", "帮我把书房的灯再调亮一些"):
+            await self.say(text)
+            await self.say("确认")
+        self.call.assert_not_called()
+
+    async def test_off_dimming(self):
+        self.s.state = "off"
+        self.s.attributes = {"supported_color_modes": ["color_temp"]}
+        self.r.model.return_value = {"kind": "proposal", "index": 0, "action": "on"}
+        result = await self.say("书房台灯帮我调暗一点")
+        self.assertIn("关着", result.response.async_set_speech.call_args.args[0])
+        await self.say("确认")
+        self.call.assert_not_called()
+
+    async def test_query_follow_up(self):
+        for text in ("书房台灯开着吗", "书房那盏灯开着吗"):
+            self.r.model.return_value = {
+                "kind": "proposal",
+                "index": 0,
+                "action": "status",
+            }
+            await self.say(text)
+            self.r.model.return_value = {
+                "kind": "proposal",
+                "index": 0,
+                "action": "down",
+            }
+            await self.say("再暗一点")
+            self.assertIn("书房台灯开着", self.r.model.call_args.args[2][-1]["content"])
+            await self.say("取消")
+            await self.say("确认")
+        self.call.assert_not_called()
+
+    async def test_off_after_correction(self):
+        self.s.name = "主卫灯组"
+        self.s.state = "off"
+        self.s.attributes = {"supported_color_modes": ["color_temp"]}
+        self.r.model.return_value = {"kind": "clarify", "text": "只能开关，要打开吗？"}
+        await self.say("主谓的灯调暗一点")
+        result = await self.say("主卫灯组")
+        self.assertIn(
+            "支持调光，现在关着", result.response.async_set_speech.call_args.args[0]
+        )
+        self.r.model.assert_not_called()
+        await self.say("确认")
+        self.call.assert_not_called()
+
+    async def test_chat_question_is_not_device_clarification(self):
+        self.r.model.return_value = {"kind": "answer", "text": "想听哪个故事？"}
+        await self.say("讲故事")
+        await self.say("神话故事")
+        self.assertEqual(self.r.model.call_args.args[1], "chat")
+
+    async def test_wrong_level_or_named_device(self):
+        other = NS(**{**vars(self.s), "name": "书房顶灯", "entity_id": "light.b"})
+        self.r.hass.states.async_all.return_value = [self.s, other]
+        self.r.model.return_value = {
+            "kind": "proposal",
+            "index": 0,
+            "action": "level",
+            "value": 85,
+        }
+        for text in ("书房台灯帮忙调到35%", "书房顶灯帮忙调到85%"):
+            await self.say(text)
+            await self.say("确认")
+        self.call.assert_not_called()
