@@ -12,14 +12,89 @@ def names(label):
     return clean(label).replace("的", "")
 
 
-def route(text, lights, previous=None):
+# Only short, public queries qualify for opt-in automatic search.
+PUBLIC = re.compile(
+    r"(?:今天|今日|现在|最新|最近|实时)?(?:黄金|金价|国际金价|油价|汇率|新闻|科技新闻|财经新闻)"
+    r"(?:的|最新|价格|行情|走势|现在|今天|多少钱|怎么样|如何|有什么|是多少|一克|多少|了|呢|吗|[？?])*"
+    r"|(?:今天|明天|后天)?(?:北京|上海|广州|深圳|杭州|南京|苏州|成都|重庆|武汉|宁波|厦门|天津|西安|长沙|合肥|香港)(?:市)?(?:今天|明天|后天)?(?:的)?(?:天气|气温|会下雨|要带伞)(?:怎么样|如何|多少度|吗)?[？?]?"
+)
+PRIVATE = re.compile(
+    r"钉钉|日程|待办|会议|密码|密钥|验证码|通讯录|身份证|手机号|公司内部|工作群|客户名单|工资单|门锁|摄像头|路由器|https?://|\d{7,}",
+    re.I,
+)
+ROOM = r"(?:主卧|次卧|客厅|餐厅|书房|厨房|玄关|阳台|走廊|公卫|主卫|儿童房|卧室)"
+
+
+def route(text, lights, previous=None, room=None, auto_search=False):
+
     s = clean(text)
+    if PRIVATE.search(s):
+        return "deny", None
+    if re.search("不要联网|不联网|别联网|禁止联网", s):
+        return "no_search", None
     if m := re.match(r"^(?:请|帮我|请帮我)?联网(?:查询?|搜索?)(?:一下)?[，,：:]?", s):
         return "search", s[m.end() :]
     if re.search(
         "门锁|解锁|开门|摄像|监控|路由|防火墙|燃气|浴霸|洗衣机|烘干机|电暖|加热|插座", s
     ):
         return "deny", None
+    if s.startswith(
+        ("如果", "不要", "别", "不许", "禁止", "先别", "请勿")
+    ) and re.search("灯|亮|暗|调高|调低|窗帘|空调|风扇", s):
+        return "ask", None
+    if re.fullmatch(rf"(?:我在|现在在|切到)?({ROOM})", s):
+        place = re.search(ROOM, s)[0]
+        if any(label.startswith(place) for label in lights.values()):
+            return "room", place
+        return "ask", None
+    if (
+        auto_search
+        and len(s) <= 48
+        and PUBLIC.fullmatch(s)
+        and not re.search(
+            rf"我|家|这里|本地|附近|不要|不许|禁止|别|联网|隐私|个人|单位|{ROOM}", s
+        )
+    ):
+        return "search", s
+    if re.fullmatch(
+        r"(?:恢复到?|回到)(?:最开始|最初|一开始)(?:的)?(?:亮度|状态)?[吧啊]?", s
+    ):
+        return ("initial", previous) if previous in lights else ("ask", None)
+    # A room alone identifies no appliance. Require a unique suffix inside it.
+    if room and not re.search(ROOM, s) and "灯" in s:
+        candidates = [
+            (e, label[len(room) :])
+            for e, label in lights.items()
+            if label.startswith(room)
+        ]
+        suffixes = {
+            suffix for _, suffix in candidates if len(suffix) >= 2 and suffix in s
+        }
+        if len(suffixes) == 1:
+            suffix = next(iter(suffixes))
+            if s.count(suffix) == 1 and not any(
+                label in s for label in lights.values() if label != suffix
+            ):
+                s = s.replace(suffix, room + suffix)
+    # No free-form service suggestions. Local grammar bounds both target and direction.
+    if m := re.fullmatch(
+        r"(?:把)?(.*?)的?(?:灯光)?(?:(?:还是|仍然)(?:有点|太)?|有点|太|稍微有点)(暗|亮|刺眼|昏暗|晃眼)了?[，,]?(?:(?:你)?(?:帮我|给我)?(?:调高|调亮|调低|调暗|调一调|调一下|调整一下)(?:一点)?)?",
+        s,
+    ):
+        desc = m[1].replace("的", "")
+        ids = (
+            [e for e, label in lights.items() if label == desc]
+            if desc
+            else ([previous] if previous in lights else [])
+        )
+        if len(ids) != 1 or (not desc and not s.startswith(("还是", "仍然"))):
+            return "ask", None
+        up = m[2] in ("暗", "昏暗")
+        if re.search("调低|调暗" if up else "调亮|调高", s):
+            return "ask", None
+        if not s.startswith(("还是", "仍然")) and "调" not in s:
+            return "ask", None
+        return ("check_up" if up else "check_down"), ids[0]
     if re.search(
         "天气|气温|^(?:今天|明天|后天)多少度|洗车|晒被子|晒衣服|晾衣服|晾晒|带雨?伞|下雨|降雨|降水|雨停",
         s,
@@ -30,6 +105,11 @@ def route(text, lights, previous=None):
     if re.fullmatch("现在几点[了呢]?([？?])?|今天几号[？?]?", s):
         return "local", text
     s = re.sub(r"^(?:可以的|好的|好)[，,]", "", s)
+    if re.fullmatch(
+        r"[^，,]+灯(?:的)?(?:光线|光)(?:太强|太弱|刺眼|太黑)了?[，,](?:帮我)?(?:柔和|明亮|舒服)一点",
+        s,
+    ):
+        s = re.sub("[，,]", "", s)
     parts = re.split(r"[，,](?:然后再?|再|并且)?|然后再?|再(?=帮我|把|打开|关闭)", s)
     if len(parts) > 1 and "灯" in s:
         if len(parts) == 2 and all("灯" in part for part in parts):
@@ -50,22 +130,22 @@ def route(text, lights, previous=None):
             return "ask", None
     if re.fullmatch("恢复原来|恢复原样|改回去|调回去", s):
         return ("restore", previous) if previous else ("ask", None)
-    if re.fullmatch("再?(?:调)?[亮暗]一?点儿?", s):
-        return (
-            (("up" if "亮" in s else "down"), previous) if previous else ("ask", None)
-        )
+    # An ASR utterance may contain the same short follow-up twice.
+    step = r"(?:亮度)?再?(?:调?[亮暗]|调[高低])一?点儿?"
+    if m := re.fullmatch(rf"({step})(?:[。！!，,.]*\1)?", s):
+        if not previous or previous not in lights:
+            return "ask", None
+        return ("up" if re.search("亮一?点|高一?点", m[1]) else "down"), previous
+    if re.fullmatch(rf"{step}[。！!，,.]*{step}", s):
+        return "ask", None
     for pat, action in [
         ("(?:打开|开启|开)(.+)", "on"),
         ("(?:关闭|关掉|关)(.+)", "off"),
         ("(.+?)(?:打开|开启)", "on"),
         ("(.+?)(?:关闭|关掉)", "off"),
-        ("(.+?)再?调?亮一?点儿?", "up"),
-        ("(.+?)再?调?暗一?点儿?", "down"),
+        ("(.+?)(?:亮度)?再?(?:调?亮|调高)一?点儿?", "up"),
+        ("(.+?)(?:亮度)?再?(?:调?暗|调低)一?点儿?", "down"),
         ("(.+?)(?:调到|调成|设为)(?:百分之([0-9]{1,3})|([0-9]{1,3})[%％])", "level"),
-        (
-            "(.+?)(?:有点|太|稍微有点)(亮|暗|刺眼)了?[，,]?(?:帮我|给我)?调(?:一下|一调|整一下)",
-            "infer",
-        ),
     ]:
         if m := re.fullmatch(pat, s):
             matches = [eid for eid, name in lights.items() if name == m[1]]
@@ -77,8 +157,6 @@ def route(text, lights, previous=None):
                     if not 1 <= pct <= 100:
                         return "ask", None
                     action = pct
-                if action == "infer":
-                    action = "check_up" if m[2] == "暗" else "check_down"
                 return action, matches[0]
             break
     if re.fullmatch(
@@ -89,6 +167,17 @@ def route(text, lights, previous=None):
         s,
     ):
         return "local", text
+    if (
+        "灯" in s
+        and re.search("光线|看不清|刺眼|柔和|光太强|亮度|太黑|晃眼|明亮", s)
+        and not re.search(
+            "不要|不许|别|如果|还是要|吗|[？?]|关闭|打开|还有|然后|或者", s
+        )
+    ):
+        targets = [e for e, name in lights.items() if name and name in s]
+        if len(targets) == 1 and s.count("灯") == 1:
+            return "suggest", targets[0]
+        return "ask", None
     if re.search("灯|空调|风扇|窗帘|有点暗|太暗|太亮|刺眼|调亮|调暗|关掉|打开|关闭", s):
         if re.search("为什么|原理|怎么选|区别|推荐|如何选", s):
             return "chat", text

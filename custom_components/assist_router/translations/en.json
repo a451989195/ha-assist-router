@@ -1,1 +1,28 @@
-{"config":{"step":{"user":{"title":"Assist Router","description":"Uses the existing LiteLLM DeepSeek key for chat and language interpretation at api.deepseek.com. Usage may incur charges.","data":{"search":"Allow web search on explicit request (联网查)"}}},"abort":{"provider":"Configure exactly one LiteLLM provider for https://api.deepseek.com with an API key.","already_configured":"Already configured."}}}
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Assist Router",
+        "description": "Uses the existing LiteLLM DeepSeek key for chat and language interpretation at api.deepseek.com. Usage may incur charges.",
+        "data": {
+          "search": "Allow web search on explicit request (联网查)"
+        }
+      }
+    },
+    "abort": {
+      "provider": "Configure exactly one LiteLLM provider for https://api.deepseek.com with an API key.",
+      "already_configured": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "search": "Allow web search on explicit request (联网查)",
+          "auto_search": "Auto-search selected public queries when search is enabled (charges may apply)",
+          "streaming": "Add a streaming STT engine using the existing single Doubao Speech 1.3.0 entry (charges may apply)"
+        }
+      }
+    }
+  }
+}

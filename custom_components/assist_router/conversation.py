@@ -1,6 +1,8 @@
 """Chinese conversation agent. No device APIs are available to the model."""
 
 import asyncio
+import json
+import re
 from time import monotonic
 from uuid import uuid4
 
@@ -13,7 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.exceptions import HomeAssistantError
 
 from . import provider
-from .rules import names, route
+from .rules import ROOM, names, route
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -25,7 +27,7 @@ class Router(conversation.ConversationEntity):
 
     def __init__(self, entry):
         self._attr_unique_id = entry.entry_id
-        self.options = entry.data
+        self.options = {**entry.data, **getattr(entry, "options", {})}
         self.sessions = {}
 
     @property
@@ -40,9 +42,7 @@ class Router(conversation.ConversationEntity):
             "简洁中文回答，适合语音。你无设备控制和实时家庭数据权限，不能声称操作成功。"
         )
         if mode == "check":
-            system = (
-                "判断用户要求的灯光亮度变化，只回复 up 或 down，不明确回复 unknown。"
-            )
+            system = "只判断调光方向。输出 JSON 对象，仅含 action 字段，值为 up、down 或 unknown。含否定、条件、疑问、矛盾或多项要求时返回 unknown。"
         if mode == "search":
             system += "请实际联网搜索，简短说明来源。"
         body = dict(
@@ -55,6 +55,9 @@ class Router(conversation.ConversationEntity):
             ],
             max_tokens=500,
         )
+        if mode == "check":
+            body["response_format"] = {"type": "json_object"}
+            body["max_tokens"] = 48
         if mode == "search":
             body["tools"] = [{"type": "deepseek_web_search"}]
         async with asyncio.timeout(24):
@@ -72,7 +75,24 @@ class Router(conversation.ConversationEntity):
         ).get("tool_search"):
             return "本次未确认搜索成功，请换个具体问题。"
         answer = data["choices"][0]["message"]["content"]
+        if mode == "check":
+            if not isinstance(answer, str):
+                return None
+            decision = json.loads(answer)
+            if decision == {"action": "up"} or decision == {"action": "down"}:
+                return decision["action"]
+            return None
         return answer.strip() if answer and "DSML" not in answer else None
+
+    def remember(self, key, last=None, history=None, room=None):
+        deadline = monotonic() + 300
+        self.sessions[key] = (deadline, last, history or [], room)
+
+        def expire():
+            if self.sessions.get(key, (None,))[0] == deadline:
+                self.sessions.pop(key, None)
+
+        asyncio.get_running_loop().call_later(300, expire)
 
     async def async_process(self, user_input):
         u = user_input
@@ -80,7 +100,7 @@ class Router(conversation.ConversationEntity):
         key = (u.context.user_id, u.device_id, u.satellite_id, cid)
         now = monotonic()
         self.sessions = {k: v for k, v in self.sessions.items() if v[0] > now}
-        _, last, history = self.sessions.pop(key, (0, None, []))
+        _, last, history, room = self.sessions.pop(key, (0, None, [], None))
 
         def reply(text):
             response = intent.IntentResponse(language=u.language)
@@ -94,7 +114,17 @@ class Router(conversation.ConversationEntity):
             for s in self.hass.states.async_all("light")
             if async_should_expose(self.hass, "conversation", s.entity_id)
         }
-        action, target = route(u.text, lights, last[0] if last else None)
+        action, target = route(
+            u.text,
+            lights,
+            last[0] if last else None,
+            room,
+            self.options.get("search", False)
+            and self.options.get("auto_search", False),
+        )
+        if action == "room":
+            self.remember(key, room=target)
+            return reply("本轮按" + target + "理解，请说设备和操作。")
         try:
             if action == "local":
                 return await conversation.async_converse(
@@ -107,8 +137,10 @@ class Router(conversation.ConversationEntity):
                     satellite_id=u.satellite_id,
                     agent_id=conversation.HOME_ASSISTANT_AGENT,
                 )
+            if action == "no_search":
+                return reply("这次没有联网，请直接说要查询的内容。")
             if action == "deny":
-                return reply("试用助手不处理这类设备，请在设备页面确认。")
+                return reply("该请求涉及受限设备或私人信息，未提交给模型。")
             if action == "ask":
                 return reply(
                     "没有操作设备。请说完整的设备名和动作，比如把书房台灯调亮一点。"
@@ -127,7 +159,7 @@ class Router(conversation.ConversationEntity):
                         dict(role="assistant", content=answer),
                     ]
                 )
-                self.sessions[key] = (monotonic() + 90, None, history[-6:])
+                self.remember(key, history=history[-20:])
                 return reply(answer)
 
             targets = [eid for _, eid in target] if action == "pair" else [target]
@@ -180,21 +212,30 @@ class Router(conversation.ConversationEntity):
                 return reply("，".join(results))
             state = states[target]
             if action == "status":
+                if last and last[0] == target and last[2] == state.last_updated:
+                    self.remember(key, last=last, room=room)
                 return reply(
                     lights[target] + ("开着" if state.state == "on" else "关着")
                 )
             if last and last[0] == target and last[2] != state.last_updated:
                 return reply("灯的状态变过，请重新说出灯名和操作。")
-            if action in ("check_up", "check_down"):
-                direction = await self.model(u.text, "check", [])
-                if direction != action[6:]:
+            if action in ("check_up", "check_down", "suggest"):
+                direction = await self.model(
+                    u.text.replace(lights[target], "这盏灯"), "check", []
+                )
+                if action == "suggest" and direction in ("up", "down"):
+                    word = "调亮" if direction == "up" else "调暗"
+                    return reply(
+                        f"还没有操作。要{word}{lights[target]}吗？请说把{lights[target]}{word}一点。"
+                    )
+                if action == "suggest" or direction != action[6:]:
                     return reply("请明确说要调亮还是调暗。")
                 action = direction
             value = state.attributes.get("brightness")
             original = (state.state, value)
             level = None
-            if action == "restore":
-                action, level = last[1]
+            if action in ("restore", "initial"):
+                action, level = last[1] if action == "restore" else last[3]
             elif action in ("up", "down") or isinstance(action, int):
                 if state.state != "on" or not isinstance(value, int):
                     return reply("请先打开支持调光的灯。")
@@ -206,6 +247,7 @@ class Router(conversation.ConversationEntity):
                 action = "on"
             if (
                 action not in ("on", "off")
+                or not user.permissions.check_entity(target, POLICY_CONTROL)
                 or self.hass.states.get(target) is not state
                 or not async_should_expose(self.hass, "conversation", target)
             ):
@@ -224,13 +266,18 @@ class Router(conversation.ConversationEntity):
                     and (
                         level is None
                         or action == "off"
-                        or abs((after.attributes.get("brightness") or 0) - level) <= 3
+                        or (
+                            isinstance(after.attributes.get("brightness"), int)
+                            and abs(after.attributes["brightness"] - level) <= 3
+                        )
                     )
                 ):
-                    self.sessions[key] = (
-                        monotonic() + 90,
-                        (target, original, after.last_updated),
-                        [],
+                    initial = last[3] if last and last[0] == target else original
+                    area = re.match(ROOM, lights[target])
+                    self.remember(
+                        key,
+                        last=(target, original, after.last_updated, initial),
+                        room=area[0] if area else None,
                     )
                     return reply(
                         lights[target]
