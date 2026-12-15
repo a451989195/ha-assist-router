@@ -15,7 +15,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.exceptions import HomeAssistantError
 
 from . import provider
-from .rules import ROOM, names, route
+from .rules import ROOM, clean, names, route
+from .proposals import CHAT, PLAN, catalog, question, validate
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -41,8 +42,8 @@ class Router(conversation.ConversationEntity):
         system = (
             "简洁中文回答，适合语音。你无设备控制和实时家庭数据权限，不能声称操作成功。"
         )
-        if mode == "check":
-            system = "只判断调光方向。输出 JSON 对象，仅含 action 字段，值为 up、down 或 unknown。含否定、条件、疑问、矛盾或多项要求时返回 unknown。"
+        if mode in ("chat", "plan"):
+            system = CHAT if mode == "chat" else PLAN
         if mode == "search":
             system += "请实际联网搜索，简短说明来源。"
         body = dict(
@@ -55,9 +56,8 @@ class Router(conversation.ConversationEntity):
             ],
             max_tokens=500,
         )
-        if mode == "check":
+        if mode in ("chat", "plan"):
             body["response_format"] = {"type": "json_object"}
-            body["max_tokens"] = 48
         if mode == "search":
             body["tools"] = [{"type": "deepseek_web_search"}]
         async with asyncio.timeout(24):
@@ -75,18 +75,16 @@ class Router(conversation.ConversationEntity):
         ).get("tool_search"):
             return "本次未确认搜索成功，请换个具体问题。"
         answer = data["choices"][0]["message"]["content"]
-        if mode == "check":
+        if mode in ("chat", "plan"):
             if not isinstance(answer, str):
                 return None
             decision = json.loads(answer)
-            if decision == {"action": "up"} or decision == {"action": "down"}:
-                return decision["action"]
-            return None
+            return decision if isinstance(decision, dict) else None
         return answer.strip() if answer and "DSML" not in answer else None
 
-    def remember(self, key, last=None, history=None, room=None):
+    def remember(self, key, last=None, history=None, room=None, pending=None):
         deadline = monotonic() + 300
-        self.sessions[key] = (deadline, last, history or [], room)
+        self.sessions[key] = (deadline, last, history or [], room, pending)
 
         def expire():
             if self.sessions.get(key, (None,))[0] == deadline:
@@ -100,13 +98,15 @@ class Router(conversation.ConversationEntity):
         key = (u.context.user_id, u.device_id, u.satellite_id, cid)
         now = monotonic()
         self.sessions = {k: v for k, v in self.sessions.items() if v[0] > now}
-        _, last, history, room = self.sessions.pop(key, (0, None, [], None))
+        _, last, history, room, pending = self.sessions.pop(
+            key, (0, None, [], None, None)
+        )
 
-        def reply(text):
+        def reply(text, follow=False):
             response = intent.IntentResponse(language=u.language)
             response.async_set_speech(text)
             return conversation.ConversationResult(
-                response=response, conversation_id=cid
+                response=response, conversation_id=cid, continue_conversation=follow
             )
 
         lights = {
@@ -117,17 +117,23 @@ class Router(conversation.ConversationEntity):
         action, target = route(
             u.text,
             lights,
-            last[0] if last else None,
+            last[0] if last and not pending else None,
             room,
             self.options.get("search", False)
             and self.options.get("auto_search", False),
         )
+        if (
+            action == "room"
+            and history
+            and history[-1]["content"].endswith(("？", "?"))
+        ):
+            action = "ask"
         if action == "room":
             self.remember(key, room=target)
             return reply("本轮按" + target + "理解，请说设备和操作。")
         try:
             if action == "local":
-                return await conversation.async_converse(
+                native = await conversation.async_converse(
                     self.hass,
                     text=target,
                     conversation_id=cid,
@@ -137,30 +143,136 @@ class Router(conversation.ConversationEntity):
                     satellite_id=u.satellite_id,
                     agent_id=conversation.HOME_ASSISTANT_AGENT,
                 )
+                if (
+                    native.response.error_code
+                    != intent.IntentResponseErrorCode.NO_INTENT_MATCH
+                    or native.response.success_results
+                    or native.response.failed_results
+                ):
+                    return native
+                action = "chat"
+            if action == "stop" or clean(u.text) in ("取消", "算了", "不用了", "否"):
+                return reply("没有操作设备。")
             if action == "no_search":
                 return reply("这次没有联网，请直接说要查询的内容。")
             if action == "deny":
                 return reply("该请求涉及受限设备或私人信息，未提交给模型。")
-            if action == "ask":
+            if action == "search":
+                if not self.options["search"] or not target:
+                    return reply("搜索未启用或缺少查询内容。")
                 return reply(
-                    "没有操作设备。请说完整的设备名和动作，比如把书房台灯调亮一点。"
+                    await self.model(target, "search", []) or "暂时没有取得有效回答。"
                 )
-            if action in ("chat", "search"):
-                if action == "search":
-                    if not self.options["search"] or not target:
-                        return reply("搜索未启用或缺少查询内容。")
-                    history = []
-                answer = await self.model(target, action, history.copy())
-                if not answer:
-                    return reply("暂时没有取得有效回答。")
-                history.extend(
-                    [
-                        dict(role="user", content=target),
+
+            def record(answer):
+                return (
+                    history
+                    + [
+                        dict(role="user", content=u.text),
                         dict(role="assistant", content=answer),
                     ]
+                )[-20:]
+
+            confirmed = None
+            if clean(u.text) in ("确认", "是的", "可以", "好的", "好", "确定"):
+                if not pending or pending[0] <= now:
+                    return reply("没有待确认的操作。")
+                _, confirmed, action = pending
+                target = confirmed.eid
+            elif action == "chat":
+                decision = await self.model(u.text, "chat", history.copy())
+                if not isinstance(decision, dict):
+                    return reply("暂时没有取得有效回答。")
+                answer = decision.get("text")
+                if (
+                    decision.get("kind") == "answer"
+                    and isinstance(answer, str)
+                    and answer.strip()
+                    and "DSML" not in answer
+                ):
+                    self.remember(key, history=record(answer))
+                    return reply(answer)
+                if decision != {"kind": "devices"}:
+                    return reply("请换个说法，未操作设备。")
+                action = "ask"
+            if action in ("ask", "chat") or confirmed:
+                user = (
+                    await self.hass.auth.async_get_user(u.context.user_id)
+                    if u.context.user_id
+                    else None
                 )
-                self.remember(key, history=history[-20:])
-                return reply(answer)
+                items = catalog(self.hass, user)
+                if confirmed:
+                    if (
+                        confirmed not in items
+                        or sum(i.label == confirmed.label for i in items) != 1
+                    ):
+                        return reply("设备或权限已变化，未操作。")
+                    if not target.startswith("light."):
+                        return reply(
+                            await self.execute_simple(confirmed, action, u.context)
+                        )
+                else:
+                    if not items:
+                        return reply("没有可用的授权设备，未操作。")
+                    context = dict(
+                        request=u.text,
+                        room=room,
+                        devices=[
+                            dict(
+                                index=n,
+                                previous=bool(
+                                    last
+                                    and last[0] == item.eid
+                                    and last[2] == item.updated
+                                ),
+                                **item.info,
+                            )
+                            for n, item in enumerate(items)
+                        ],
+                    )
+                    decision = await self.model(
+                        json.dumps(context, ensure_ascii=False, separators=(",", ":")),
+                        "plan",
+                        history.copy(),
+                    )
+                    plan = validate(decision, items)
+                    if not plan:
+                        answer = (
+                            decision.get("text")
+                            if isinstance(decision, dict)
+                            and decision.get("kind") == "clarify"
+                            else None
+                        )
+                        if (
+                            not isinstance(answer, str)
+                            or not answer.endswith(("？", "?"))
+                            or len(answer) > 100
+                            or "DSML" in answer
+                        ):
+                            return reply(
+                                "没有操作设备。请说明要操作哪台设备和具体动作。"
+                            )
+                        self.remember(key, None, record(answer), room)
+                        return reply("未操作。" + answer, True)
+                    item, op = plan
+                    user = await self.hass.auth.async_get_user(u.context.user_id)
+                    if item not in catalog(self.hass, user):
+                        return reply("设备或权限已变化，未操作。")
+                    if op == "status":
+                        status = item.info["state"]
+                        word = {
+                            "on": "开着",
+                            "off": "关着",
+                            "open": "已打开",
+                            "closed": "已关闭",
+                        }.get(status, status)
+                        return reply(item.label + word)
+                    prompt = question(item, op)
+                    self.remember(
+                        key, last, record(prompt), room, (monotonic() + 45, item, op)
+                    )
+                    return reply(prompt, True)
 
             targets = [eid for _, eid in target] if action == "pair" else [target]
             if any(eid not in lights for eid in targets) or not u.context.user_id:
@@ -217,20 +329,13 @@ class Router(conversation.ConversationEntity):
                 return reply(
                     lights[target] + ("开着" if state.state == "on" else "关着")
                 )
+            if confirmed and (
+                confirmed.updated != state.last_updated
+                or confirmed not in catalog(self.hass, user)
+            ):
+                return reply("设备或权限已变化，未操作。")
             if last and last[0] == target and last[2] != state.last_updated:
                 return reply("灯的状态变过，请重新说出灯名和操作。")
-            if action in ("check_up", "check_down", "suggest"):
-                direction = await self.model(
-                    u.text.replace(lights[target], "这盏灯"), "check", []
-                )
-                if action == "suggest" and direction in ("up", "down"):
-                    word = "调亮" if direction == "up" else "调暗"
-                    return reply(
-                        f"还没有操作。要{word}{lights[target]}吗？请说把{lights[target]}{word}一点。"
-                    )
-                if action == "suggest" or direction != action[6:]:
-                    return reply("请明确说要调亮还是调暗。")
-                action = direction
             value = state.attributes.get("brightness")
             original = (state.state, value)
             level = None
@@ -300,3 +405,23 @@ class Router(conversation.ConversationEntity):
             HomeAssistantError,
         ):
             return reply("服务暂时不可用，请查看状态再试。")
+
+    async def execute_simple(self, item, op, context):
+        domain = item.info["domain"]
+        service, expected = {
+            ("fan", "on"): ("turn_on", "on"),
+            ("fan", "off"): ("turn_off", "off"),
+            ("cover", "open"): ("open_cover", "open"),
+            ("cover", "close"): ("close_cover", "closed"),
+        }[domain, op]
+        await self.hass.services.async_call(
+            domain, service, {"entity_id": item.eid}, blocking=True, context=context
+        )
+        for _ in range(10):
+            state = self.hass.states.get(item.eid)
+            if state and state.state == expected:
+                return item.label + (
+                    "已打开" if expected in ("on", "open") else "已关闭"
+                )
+            await asyncio.sleep(0.2)
+        return "已发出指令，尚未确认设备状态。"

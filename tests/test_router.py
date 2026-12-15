@@ -36,7 +36,9 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         )
         h.states.async_all.return_value = [self.s]
         h.states.get.return_value = self.s
-        self.r.model = AsyncMock(return_value="down")
+        self.r.model = AsyncMock(
+            return_value={"kind": "proposal", "index": 0, "action": "down"}
+        )
         conversation.async_converse = AsyncMock()
 
         async def apply(domain, service, data, **kwargs):
@@ -48,7 +50,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.call = h.services.async_call = AsyncMock(side_effect=apply)
 
     async def say(self, text, cid="abc"):
-        await self.r.async_process(
+        return await self.r.async_process(
             NS(
                 text=text,
                 language="zh",
@@ -85,11 +87,15 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             await self.say(sentence)
         self.call.assert_not_called()
         conversation.async_converse.assert_not_called()
-        self.r.model.assert_not_called()
+        self.assertTrue(
+            all(c.args[1] in ("plan", "chat") for c in self.r.model.await_args_list)
+        )
         self.assertEqual(route("打开台灯", {"a": "台灯", "b": "台灯"})[0], "ask")
 
     async def test_check(self):
         await self.say("书房台灯有点刺眼，帮我调一下")
+        self.call.assert_not_called()
+        await self.say("确认")
         self.assertEqual(self.s.attributes["brightness"], 94)
         await self.say("书房台灯太暗了调一下")
         self.r.model.return_value = "turn_off"
@@ -145,7 +151,9 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await self.say("关闭书房台灯，再打开书房台灯")
         await self.say("别关书房台灯，再打开走廊灯")
         self.call.assert_not_called()
-        self.r.model.assert_not_called()
+        self.assertTrue(
+            all(c.args[1] in ("plan", "chat") for c in self.r.model.await_args_list)
+        )
         conversation.async_converse.assert_not_called()
 
     async def test_confirmation(self):
@@ -193,22 +201,33 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await self.say("再亮一点。再暗一点。", "first")
         await self.say("不要把书房台灯亮度调高一点")
         self.call.assert_awaited_once()
-        self.r.model.assert_not_called()
+        self.assertTrue(
+            all(c.args[1] in ("plan", "chat") for c in self.r.model.await_args_list)
+        )
         conversation.async_converse.assert_not_called()
 
     async def test_room_and_fuzzy(self):
         self.s.name = "书房过道灯  灯"
         await self.say("书房")
-        self.r.model.return_value = "up"
+        self.r.model.return_value = {"kind": "proposal", "index": 0, "action": "up"}
         await self.say("过道灯太暗了，你帮我调高一点。")
+        await self.say("确认")
         self.assertEqual(self.s.attributes["brightness"], 146)
         await self.say("还是有点暗。")
+        await self.say("确认")
         self.assertEqual(self.s.attributes["brightness"], 172)
         await self.say("恢复到最开始的亮度")
+        await self.say("确认")
         self.assertEqual(self.s.attributes["brightness"], 120)
         self.assertEqual(self.call.await_count, 3)
 
     async def test_no_authority_from_model(self):
+        self.r.model.return_value = {
+            "kind": "proposal",
+            "index": 0,
+            "action": "down",
+            "service": "untrusted",
+        }
         await self.say("书房台灯光线太强了，柔和一点")
         self.r.model.assert_awaited_once()
         await self.say("好的")
@@ -222,7 +241,13 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await self.say("台灯太暗了，帮我调一下", "other")
         await self.say("台灯太暗了，帮我调一下", "abc")
         self.assertEqual(self.call.await_count, 0)
-        self.assertEqual(self.r.model.await_count, 1)
+        self.assertEqual(self.r.model.await_count, 2)
+        import json
+
+        self.assertEqual(
+            [json.loads(c.args[0])["room"] for c in self.r.model.await_args_list],
+            [None, "书房"],
+        )
 
     async def test_opt_in(self):
         self.assertNotEqual(route("今天金价多少", {})[0], "search")
@@ -269,17 +294,19 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 '{"action":"up"}',
                 "broken",
                 '{"action":"unknown"}',
-                '{"action":"down"}',
+                '{"kind":"proposal","index":0,"action":"down"}',
             ):
                 res.json = AsyncMock(
                     return_value={"choices": [{"message": {"content": value}}]}
                 )
                 await self.say("书房台灯太亮了调一下")
+                self.call.assert_not_called()
+            await self.say("确认")
             self.call.assert_awaited_once()
             body = request.call_args.kwargs["json"]
             self.assertNotIn("tools", body)
             self.assertEqual(body["response_format"], {"type": "json_object"})
-            self.assertNotIn("书房台灯", str(body["messages"]))
+            self.assertNotIn("light.demo", str(body["messages"]))
             await self.say("联网查最新新闻")
             self.assertEqual(
                 request.call_args.kwargs["json"]["tools"],
@@ -294,8 +321,145 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             "查询钉钉待办",
             "不要把书房台灯调亮",
             "如果书房台灯太暗了调亮一点",
-            "还是有点暗",
         ):
             await self.say(text)
         self.call.assert_not_called()
         self.r.model.assert_not_called()
+
+    async def test_homophone(self):
+        response = await self.say("叔房的台灯调暗一点")
+        self.assertTrue(response.continue_conversation)
+        self.r.model.assert_awaited_once()
+        self.call.assert_not_called()
+        await self.say("确认", "other")
+        self.call.assert_not_called()
+        await self.say("确认")
+        await self.say("确认")
+        self.call.assert_awaited_once()
+        self.assertEqual(self.s.attributes["brightness"], 94)
+
+    async def test_expiry_cancel_and_stale(self):
+        for change in ("time", "state", "cancel", "revoke"):
+            await self.say("叔房的台灯调暗一点")
+            k = next(iter(self.r.sessions))
+            session = self.r.sessions[k]
+            if change == "time":
+                self.r.sessions[k] = (*session[:-1], (0, *session[-1][1:]))
+            elif change == "state":
+                self.s.last_updated += 1
+            elif change == "cancel":
+                await self.say("取消")
+            else:
+                self.r.hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False
+            await self.say("确认")
+            self.call.assert_not_called()
+
+    async def test_unknown_phrase(self):
+        self.r.model.side_effect = [
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "level", "value": 35},
+        ]
+        await self.say("这里看书费劲，帮我改善一下")
+        self.assertEqual(
+            [c.args[1] for c in self.r.model.await_args_list], ["chat", "plan"]
+        )
+        self.call.assert_not_called()
+        await self.say("确认")
+        self.assertEqual(self.s.attributes["brightness"], 89)
+
+    async def test_bad_plan(self):
+        for fields in (
+            {"index": -1},
+            {"index": False},
+            {"index": 2},
+            {"action": "level", "value": 101},
+            {"action": "off", "value": 0},
+            {"action": "unlock"},
+            {"action": "level", "value": True},
+        ):
+            self.r.model.return_value = {
+                "kind": "proposal",
+                "index": 0,
+                "action": "on",
+                **fields,
+            }
+            await self.say("灯有点暗")
+            await self.say("确认")
+        self.call.assert_not_called()
+
+    async def test_hidden(self):
+        from unittest.mock import patch
+        from custom_components.assist_router import proposals
+
+        with patch.object(proposals, "async_should_expose", return_value=False):
+            await self.say("灯有点暗")
+        self.s.name = "浴霸照明"
+        await self.say("灯有点暗")
+        self.s.name = "台灯"
+        self.r.hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False
+        await self.say("灯有点暗")
+        self.r.model.assert_not_called()
+        self.call.assert_not_called()
+
+    async def test_native_failures(self):
+        from custom_components.assist_router.conversation import intent
+
+        no_match = intent.IntentResponseErrorCode.NO_INTENT_MATCH
+        for err, success in (
+            ("failed_to_handle", []),
+            (no_match, [1]),
+            ("no_valid_targets", []),
+            (no_match, []),
+        ):
+            conversation.async_converse.return_value = NS(
+                response=NS(error_code=err, success_results=success, failed_results=[])
+            )
+            await self.say("打开窗帘")
+        self.r.model.assert_awaited_once()
+        self.call.assert_not_called()
+
+    async def test_other_domains(self):
+        for domain, attrs, op, service, after in [
+            ("fan", {}, "off", "turn_off", "off"),
+            (
+                "cover",
+                {"device_class": "curtain", "supported_features": 3},
+                "close",
+                "close_cover",
+                "closed",
+            ),
+        ]:
+            self.s.entity_id = domain + ".demo"
+            self.s.name = "书房设备"
+            self.s.state = "on" if domain == "fan" else "open"
+            self.s.attributes = attrs
+            self.r.model.return_value = {"kind": "proposal", "index": 0, "action": op}
+
+            async def apply(d, svc, data, **kwargs):
+                self.assertEqual(
+                    (d, svc, data), (domain, service, {"entity_id": self.s.entity_id})
+                )
+                self.s.state = after
+
+            self.call.side_effect = apply
+            self.call.reset_mock()
+            await self.say("书房设备帮我关掉")
+            self.call.assert_not_called()
+            await self.say("确认")
+            self.call.assert_awaited_once()
+
+    async def test_clarification_and_read_only(self):
+        from homeassistant.auth.permissions.const import POLICY_READ
+
+        self.r.hass.auth.async_get_user.return_value.permissions.check_entity.side_effect = (
+            lambda eid, policy: policy is POLICY_READ
+        )
+        self.r.model.side_effect = [
+            {"kind": "clarify", "text": "哪个房间？"},
+            {"kind": "proposal", "index": 0, "action": "off"},
+        ]
+        await self.say("帮我把那盏灯关掉")
+        await self.say("书房")
+        self.assertEqual(len(self.r.model.call_args.args[2]), 2)
+        await self.say("确认")
+        self.call.assert_not_called()
