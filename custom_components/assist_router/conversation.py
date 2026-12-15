@@ -5,7 +5,7 @@ from time import monotonic
 from uuid import uuid4
 
 from aiohttp import ClientError
-from homeassistant.auth.permissions.const import POLICY_CONTROL
+from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components import conversation
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.helpers import intent
@@ -130,18 +130,59 @@ class Router(conversation.ConversationEntity):
                 self.sessions[key] = (monotonic() + 90, None, history[-6:])
                 return reply(answer)
 
-            if target not in lights or not u.context.user_id:
+            targets = [eid for _, eid in target] if action == "pair" else [target]
+            if any(eid not in lights for eid in targets) or not u.context.user_id:
                 return reply("请用已登录的账号，并确认灯已开放给语音助手。")
             user = await self.hass.auth.async_get_user(u.context.user_id)
+            policy = POLICY_READ if action == "status" else POLICY_CONTROL
             if (
                 not user
                 or not user.is_active
-                or not user.permissions.check_entity(target, POLICY_CONTROL)
+                or not all(
+                    user.permissions.check_entity(eid, policy) for eid in targets
+                )
             ):
-                return reply("没有此设备的控制权限。")
-            state = self.hass.states.get(target)
-            if not state or state.state not in ("on", "off"):
-                return reply("灯当前不可用。")
+                return reply("没有此设备的访问权限。")
+            states = {eid: self.hass.states.get(eid) for eid in targets}
+            if any(
+                not item or item.state not in ("on", "off") for item in states.values()
+            ):
+                return reply("有灯当前不可用，未操作。")
+            if action == "pair":
+                results = []
+                for desired, eid in target:
+                    label = lights[eid]
+                    if self.hass.states.get(eid) is not states[
+                        eid
+                    ] or not async_should_expose(self.hass, "conversation", eid):
+                        results.append(label + "状态变化，未操作")
+                        continue
+                    try:
+                        await self.hass.services.async_call(
+                            "light",
+                            "turn_" + desired,
+                            {"entity_id": eid},
+                            blocking=True,
+                            context=u.context,
+                        )
+                        for _ in range(10):
+                            after = self.hass.states.get(eid)
+                            if after and after.state == desired:
+                                results.append(
+                                    label + ("已打开" if desired == "on" else "已关闭")
+                                )
+                                break
+                            await asyncio.sleep(0.2)
+                        else:
+                            results.append(label + "未确认")
+                    except (HomeAssistantError, TimeoutError):
+                        results.append(label + "执行未确认")
+                return reply("，".join(results))
+            state = states[target]
+            if action == "status":
+                return reply(
+                    lights[target] + ("开着" if state.state == "on" else "关着")
+                )
             if last and last[0] == target and last[2] != state.last_updated:
                 return reply("灯的状态变过，请重新说出灯名和操作。")
             if action in ("check_up", "check_down"):

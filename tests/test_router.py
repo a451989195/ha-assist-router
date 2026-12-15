@@ -121,3 +121,42 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.r.hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False
         await self.say("打开书房台灯")
         self.call.assert_not_called()
+
+    async def test_pair(self):
+        h = self.r.hass
+        other = NS(
+            name="书房壁灯", entity_id="light.other", state="off", last_updated=0
+        )
+        states = {s.entity_id: s for s in (self.s, other)}
+        h.states.async_all.return_value = list(states.values())
+        h.states.get.side_effect = states.get
+
+        async def apply(domain, service, data, **kwargs):
+            states[data["entity_id"]].state = service.removeprefix("turn_")
+
+        self.call.side_effect = apply
+        await self.say("帮我关闭书房的台灯，再帮我书房壁灯打开。")
+        self.assertEqual([self.s.state, other.state], ["off", "on"])
+        self.assertEqual(self.call.await_count, 2)
+        self.r.model.assert_not_called()
+
+    async def test_reject_pair(self):
+        await self.say("帮我关闭书房台灯，再帮我走廊灯打开。")
+        await self.say("关闭书房台灯，再打开书房台灯")
+        await self.say("别关书房台灯，再打开走廊灯")
+        self.call.assert_not_called()
+        self.r.model.assert_not_called()
+        conversation.async_converse.assert_not_called()
+
+    async def test_confirmation(self):
+        await self.say("可以的，帮我书房台灯也打开吧。")
+        self.call.assert_awaited_once()
+        await self.say("书房台灯开着吗？")
+        self.call.assert_awaited_once()
+        self.r.model.assert_not_called()
+        conversation.async_converse.assert_not_called()
+
+    async def test_search_prefix(self):
+        for prefix in ("联网搜一下", "帮我联网搜索", "请联网查一下"):
+            self.assertEqual(route(prefix + "今日新闻", {}), ("search", "今日新闻"))
+        self.assertNotEqual(route("不要联网搜一下", {})[0], "search")

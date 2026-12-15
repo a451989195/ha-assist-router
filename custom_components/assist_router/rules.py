@@ -14,8 +14,8 @@ def names(label):
 
 def route(text, lights, previous=None):
     s = clean(text)
-    if s.startswith("联网查"):
-        return "search", re.sub(r"^询?(?:一下)?[，,：:]?", "", s[3:])
+    if m := re.match(r"^(?:请|帮我|请帮我)?联网(?:查询?|搜索?)(?:一下)?[，,：:]?", s):
+        return "search", s[m.end() :]
     if re.search(
         "门锁|解锁|开门|摄像|监控|路由|防火墙|燃气|浴霸|洗衣机|烘干机|电暖|加热|插座", s
     ):
@@ -29,8 +29,25 @@ def route(text, lights, previous=None):
         return "local", text
     if re.fullmatch("现在几点[了呢]?([？?])?|今天几号[？?]?", s):
         return "local", text
+    s = re.sub(r"^(?:可以的|好的|好)[，,]", "", s)
+    parts = re.split(r"[，,](?:然后再?|再|并且)?|然后再?|再(?=帮我|把|打开|关闭)", s)
+    if len(parts) > 1 and "灯" in s:
+        if len(parts) == 2 and all("灯" in part for part in parts):
+            pair = [route(part, lights) for part in parts]
+            if all(a in ("on", "off") for a, _ in pair) and pair[0][1] != pair[1][1]:
+                return "pair", pair
+            return "ask", None
+        if not re.fullmatch(r"[^，,]+[，,](?:帮我|给我)?调(?:一下|一调|整一下)", s):
+            return "ask", None
     s = re.sub(r"^(?:麻烦|请|帮我|给我|把|将)+", "", s).replace("的", "")
     s = re.sub("[吧啊呀]$", "", s)
+    s = re.sub(r"也(?=打开$|关闭$|关掉$)", "", s)
+    if m := re.fullmatch(r"(.+?)(?:开着|开了|关了|关着)吗[？?]?", s):
+        matches = [e for e, name in lights.items() if name == m[1]]
+        if len(matches) == 1:
+            return "status", matches[0]
+        if len(matches) > 1:
+            return "ask", None
     if re.fullmatch("恢复原来|恢复原样|改回去|调回去", s):
         return ("restore", previous) if previous else ("ask", None)
     if re.fullmatch("再?(?:调)?[亮暗]一?点儿?", s):
