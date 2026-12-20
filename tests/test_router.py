@@ -706,3 +706,54 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.r.sessions[key] = (*entry[:-1], (0, *entry[-1][1:]))
         await self.say("是的")
         self.call.assert_not_called()
+
+    async def test_weather_failure_recovery(self):
+        from unittest.mock import patch
+        from custom_components.assist_router import conversation as module
+
+        self.r.options["model_first"] = True
+        self.r.hass.config.time_zone = "Asia/Shanghai"
+        weather = {"kind": "weather", "city": "杭州"}
+        self.r.model.side_effect = [
+            weather,
+            "明天晴",
+            weather,
+            "后天多云",
+            ValueError("private"),
+            weather,
+            TimeoutError("private"),
+            weather,
+            weather,
+            None,
+        ]
+        data = {
+            "unit": "°C",
+            "daily": {
+                "2026-12-21": {"condition": "sunny", "templow": -2, "temperature": 5}
+            },
+        }
+        with patch.object(module, "forecast", new_callable=AsyncMock) as read:
+            read.side_effect = [data, data, data, RuntimeError("private"), data]
+            await self.say("明天杭州天气怎么样？")
+            await self.say("后天呢？")
+            with self.assertLogs(module.__name__, level="WARNING") as logs:
+                await self.say("未来一周都怎么样？")
+                result = await self.say("未来一周都怎么样？")
+                self.assertEqual(len(self.r.model.await_args_list[-2].args[2]), 4)
+                self.assertIn(
+                    "21日晴", result.response.async_set_speech.call_args.args[0]
+                )
+                result = await self.say("后天呢？")
+                self.assertIn(
+                    "读取天气预报", result.response.async_set_speech.call_args.args[0]
+                )
+                result = await self.say("一周呢？")
+                self.assertIn(
+                    "1天预报", result.response.async_set_speech.call_args.args[0]
+                )
+            for phase in ("dispatch", "weather_read", "forecast"):
+                self.assertIn(phase, str(logs.output))
+            for private in ("private", "杭州", "后天", "未来一周"):
+                self.assertNotIn(private, str(logs.output))
+        self.call.assert_not_called()
+        conversation.async_converse.assert_not_called()

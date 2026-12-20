@@ -1,6 +1,5 @@
 """Bounded tools for the model-first conversation mode."""
 
-import json
 import re
 
 from homeassistant.auth.permissions.const import POLICY_READ
@@ -43,7 +42,7 @@ def search_allowed(text, options):
     )
 
 
-async def forecast(router, u, city, history, now):
+async def forecast(router, u, city, now):
     from homeassistant.util import dt
 
     if not isinstance(city, str):
@@ -97,7 +96,7 @@ async def forecast(router, u, city, history, now):
                 }
     if not days:
         return "暂时没有可用的家庭天气预报。"
-    data = dict(
+    return dict(
         question=u.text,
         today=str(now.date()),
         current=source.state,
@@ -106,4 +105,34 @@ async def forecast(router, u, city, history, now):
         available_days=len(days),
         daily=days,
     )
-    return await router.model(json.dumps(data, ensure_ascii=False), "forecast", history)
+
+
+def daily_summary(data):
+    """Only use already authorized HA readings if the narrative fails."""
+    conditions = {
+        "sunny": "晴",
+        "partlycloudy": "局部多云",
+        "cloudy": "阴",
+        "rainy": "有雨",
+        "pouring": "大雨",
+        "snowy": "有雪",
+        "snowy-rainy": "雨夹雪",
+        "fog": "雾",
+        "lightning": "雷电",
+        "lightning-rainy": "雷雨",
+        "windy": "有风",
+        "windy-variant": "多云有风",
+        "hail": "冰雹",
+        "clear-night": "晴",
+    }
+    lines = []
+    for date, row in sorted(data["daily"].items()):
+        condition = conditions.get(row.get("condition"), "")
+        low, high = row.get("templow"), row.get("temperature")
+        if low is not None and high is not None and data["unit"]:
+            condition += f" {low}到{high}{data['unit']}"
+        if condition:
+            lines.append(f"{date[5:7]}月{date[8:]}日{condition}")
+    if not lines:
+        return "暂时无法整理预报，请稍后再问。"
+    return f"暂时无法分析，已取得{len(lines)}天预报。" + "。".join(lines) + "。"

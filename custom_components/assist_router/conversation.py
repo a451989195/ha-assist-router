@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import json
+import logging
 import re
 from time import monotonic
 from uuid import uuid4
@@ -17,9 +18,12 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.exceptions import HomeAssistantError
 
 from . import provider
-from .semantic import DISPATCH, FORECAST, forecast, search_allowed
+from .semantic import DISPATCH, FORECAST, daily_summary, forecast, search_allowed
 from .rules import PRIVATE, RESTRICTED, ROOM, clean, names, route
 from .proposals import CHAT, PLAN, catalog, conflict, question, validate
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -50,9 +54,12 @@ class Router(conversation.ConversationEntity):
         if mode == "dispatch":
             system = (
                 DISPATCH
+                + "输入是 JSON。history 仅为历史对话资料，只对 request 选择工具。不要续写历史中的天气回答。"
                 + "当前本地时间："
                 + self.local_now().strftime("%Y-%m-%d %H:%M %A")
             )
+            text = json.dumps({"history": history, "request": text}, ensure_ascii=False)
+            history = []
         if mode == "forecast":
             system = FORECAST
         if mode == "search":
@@ -81,6 +88,7 @@ class Router(conversation.ConversationEntity):
                 allow_redirects=False,
             ) as response:
                 if response.status != 200:
+                    _LOGGER.warning("Assist model %s HTTP %d", mode, response.status)
                     return None
                 data = await response.json()
         if mode == "search" and not data.get("usage", {}).get(
@@ -151,6 +159,8 @@ class Router(conversation.ConversationEntity):
         if action == "room":
             self.remember(key, room=target)
             return reply("本轮按" + target + "理解，请说设备和操作。", True)
+        stage = "request"
+        weather_data = None
         try:
             if action == "local":
                 native = await conversation.async_converse(
@@ -201,22 +211,37 @@ class Router(conversation.ConversationEntity):
                 _, confirmed, action = pending
                 target = confirmed.eid
             elif action == "chat":
+                stage = "dispatch" if model_first else "chat"
                 decision = await self.model(
                     u.text, "dispatch" if model_first else "chat", history.copy()
                 )
                 if not isinstance(decision, dict):
+                    if model_first:
+                        _LOGGER.warning("Assist dispatch invalid response")
+                        self.remember(key, history=history)
                     return reply("暂时没有取得有效回答。")
                 kind = decision.get("kind")
                 if model_first and kind in ("weather", "search"):
                     if kind == "weather":
-                        answer = await forecast(
-                            self,
-                            u,
-                            decision.get("city", ""),
-                            history.copy(),
-                            self.local_now(),
+                        stage = "weather_read"
+                        result = await forecast(
+                            self, u, decision.get("city", ""), self.local_now()
                         )
+                        if isinstance(result, str):
+                            answer = result
+                        else:
+                            weather_data = result
+                            stage = "forecast"
+                            answer = await self.model(
+                                json.dumps(result, ensure_ascii=False),
+                                "forecast",
+                                history.copy(),
+                            )
+                            if not answer:
+                                _LOGGER.warning("Assist forecast empty response")
+                                answer = daily_summary(result)
                     elif search_allowed(u.text, self.options):
+                        stage = "search"
                         answer = await self.model(u.text, "search", [])
                     else:
                         answer = (
@@ -245,6 +270,7 @@ class Router(conversation.ConversationEntity):
                     return reply("请换个说法，未操作设备。")
                 action = "ask"
             if action in ("ask", "chat") or confirmed:
+                stage = "device"
                 user = (
                     await self.hass.auth.async_get_user(u.context.user_id)
                     if u.context.user_id
@@ -514,7 +540,19 @@ class Router(conversation.ConversationEntity):
             KeyError,
             IndexError,
             HomeAssistantError,
-        ):
+        ) as exc:
+            _LOGGER.warning("Assist stage=%s error=%s", stage, type(exc).__name__)
+            if stage == "forecast" and weather_data:
+                answer = daily_summary(weather_data)
+                self.remember(key, history=record(answer))
+                return reply(answer)
+            if stage in ("dispatch", "weather_read"):
+                self.remember(key, history=history)
+                return reply(
+                    "暂时无法读取天气预报，请稍后再问。"
+                    if stage == "weather_read"
+                    else "这次没能理解，请再说一次。"
+                )
             return reply("服务暂时不可用，请查看状态再试。")
 
     async def execute_simple(self, item, op, context):
