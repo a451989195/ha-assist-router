@@ -18,7 +18,15 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.exceptions import HomeAssistantError
 
 from . import autonomous, provider
-from .semantic import DISPATCH, FORECAST, STYLE, daily_summary, forecast, search_allowed
+from .semantic import (
+    DEVICE_DISPATCH,
+    DISPATCH,
+    FORECAST,
+    STYLE,
+    daily_summary,
+    forecast,
+    search_allowed,
+)
 from .rules import PRIVATE, RESTRICTED, ROOM, clean, names, route, clear_light_request
 from .proposals import CHAT, PLAN, catalog, conflict, question, validate
 
@@ -64,7 +72,7 @@ class Router(conversation.ConversationEntity):
             text = json.dumps({"history": history, "request": text}, ensure_ascii=False)
             history = []
         if mode == "dispatch" and self.options.get("autonomous"):
-            system += autonomous.CONTEXT
+            system = system.replace(DEVICE_DISPATCH, autonomous.CONTEXT)
         if mode == "autonomous":
             system = autonomous.PLAN
         if mode == "forecast":
@@ -325,6 +333,12 @@ class Router(conversation.ConversationEntity):
                     )
                 ):
                     return reply("请换个说法，未操作设备。")
+                if (
+                    independent
+                    and restore
+                    and autonomous.NO_WRITE.search(clean(u.text))
+                ):
+                    return reply("未操作设备。", continuous)
                 action = "ask"
             if independent and action == "ask" and not restore:
                 stage = "device"
@@ -345,6 +359,10 @@ class Router(conversation.ConversationEntity):
                     history[-4:] if contextual else [],
                     last if contextual and recent else None,
                 )
+                if autonomous.NO_WRITE.search(clean(u.text)) and (
+                    not choice or isinstance(choice, str) or choice[0][0][1] != "status"
+                ):
+                    return reply("未操作设备。", continuous)
                 if not choice or isinstance(choice, str):
                     message = "未操作。" + (choice or "请说明设备名和具体动作？")
                     self.remember(key, history=record(message), clarifying=True)

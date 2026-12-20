@@ -1227,3 +1227,15 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.call.assert_not_called()
         await self.say("确定。确定。")
         self.call.assert_awaited_once()
+
+    async def test_auto_no_inverted_negative(self):
+        for sentence in (
+            "别打开书房灯。",
+            "请不要关书房灯",
+            "如果关灯会怎么样",
+            "书房还是主卧",
+        ):
+            self.auto(dict(index=0, action="off"))
+            await self.say(sentence)
+            await self.say("确认")
+        self.call.assert_not_called()
