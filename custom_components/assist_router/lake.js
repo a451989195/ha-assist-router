@@ -332,7 +332,7 @@ class AssistLake extends HTMLElement{
    this.screen=this.shadowRoot.querySelector('#screen');
    this.view=this.screen.parentElement;
    this.daily=[];this.hourly=[];this.version=0;this.subs=[];this.pending=new Set();
-   this.resize=()=>this.layout();
+   this.resize=()=>this.fitLakeViewport();
    this.observer=new ResizeObserver(this.resize);
    // HA can insert its toolbar after the panel has measured itself.
    this.visibility=new IntersectionObserver(this.resize,{threshold:[0,1]});
@@ -379,8 +379,8 @@ class AssistLake extends HTMLElement{
  connectedCallback(){
    this.visibility.observe(this.view);this.observer.observe(this.view);window.addEventListener("resize",this.resize);
    window.visualViewport?.addEventListener("resize",this.resize);
-   this.timer=setInterval(()=>{this.clock();this.layout()},30000);
-   this.start();this.render();this.layout();
+   this.timer=setInterval(()=>{this.clock();this.fitLakeViewport()},30000);
+   this.start();this.render();this.fitLakeViewport();
  }
  disconnectedCallback(){
    this.visibility.disconnect();this.observer.disconnect();window.removeEventListener("resize",this.resize);
@@ -402,7 +402,8 @@ class AssistLake extends HTMLElement{
      }).catch(()=>{if(ver===this.version){this[kind]=[];this.render()}});
    }
  }
- layout(){
+ // Lovelace assigns a string to the card layout property.
+ fitLakeViewport(){
    const rect=this.view.getBoundingClientRect();
    const w=this.view.clientWidth;
    if(!w)return;
