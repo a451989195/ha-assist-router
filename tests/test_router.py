@@ -601,10 +601,10 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     async def test_model_first_search(self):
         self.r.options.update(model_first=True, auto_search=True)
         self.r.model.side_effect = [
-            {"kind": "search"},
+            {"kind": "search", "query": "今天黄金的行情怎么样？"},
             "已搜索",
-            {"kind": "search"},
-            {"kind": "search"},
+            {"kind": "search", "query": "今天黄金的行情怎么样？"},
+            {"kind": "search", "query": "今天黄金的行情怎么样？"},
         ]
         q = "今天黄金的行情怎么样？"
         await self.say(q)
@@ -674,7 +674,15 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             res.status = 200
             res.json = AsyncMock(
                 side_effect=[
-                    {"choices": [{"message": {"content": '{"kind":"search"}'}}]},
+                    {
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": '{"kind":"search","query":"黄金行情"}'
+                                }
+                            }
+                        ]
+                    },
                     {"choices": [{"message": {"content": "unverified"}}]},
                 ]
             )
@@ -683,6 +691,8 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 "未确认搜索", result.response.async_set_speech.call_args.args[0]
             )
             a, b = request.call_args_list
+            for req in (a, b):
+                self.assertEqual(req.kwargs["json"]["max_tokens"], 500)
             self.assertEqual(
                 a.kwargs["json"]["response_format"], {"type": "json_object"}
             )
@@ -757,3 +767,73 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(private, str(logs.output))
         self.call.assert_not_called()
         conversation.async_converse.assert_not_called()
+
+    async def test_public_follow_up(self):
+        self.r.options.update(model_first=True, auto_search=True)
+        long_question = "请帮我分析近期国际黄金价格变化，并结合最近一个交易日的公开数据解释美元指数、实际利率和央行购金需求对走势的影响。"
+        self.assertGreater(len(long_question), 48)
+        self.r.model.side_effect = [
+            {"kind": "search", "query": "近期黄金价格与走势"},
+            "公开行情摘要",
+            {"kind": "answer", "text": "结合刚才行情分析"},
+            {"kind": "search", "query": "最新黄金价格与实际利率变化"},
+            "补充数据",
+            {"kind": "search", "query": long_question},
+            "完整分析",
+        ]
+        await self.say("最近的黄金行情怎么样？")
+        await self.say("你怎么看待黄金的行情趋势呢？")
+        self.assertEqual(self.r.model.call_args.args[2][-1]["content"], "公开行情摘要")
+        self.assertEqual(self.r.model.await_count, 3)
+        await self.say("那结合最新数据呢？")
+        self.r.model.assert_awaited_with("最新黄金价格与实际利率变化", "search", [])
+        await self.say(long_question)
+        self.r.model.assert_awaited_with(long_question, "search", [])
+        self.call.assert_not_called()
+
+    async def test_rewritten_search_privacy(self):
+        from custom_components.assist_router.semantic import search_allowed
+
+        opts = dict(search=True, auto_search=True)
+        for q in (
+            "我的验证码",
+            "家庭地址",
+            "主卧灯组",
+            "我家附近",
+            "不要联网",
+            "别再上网",
+            "禁止搜索",
+            "不要再搜",
+            "请查聊天记录",
+            "银行卡",
+            "12345678901",
+            "light.private",
+        ):
+            self.assertFalse(search_allowed(q, opts, "公开新闻"), q)
+            self.assertFalse(search_allowed("公开新闻", opts, q), q)
+        for query in (None, {}, "  "):
+            self.assertFalse(search_allowed("最近黄金行情", opts, query))
+        self.assertFalse(
+            search_allowed("联网查天气", dict(search=False, auto_search=True), "天气")
+        )
+        self.assertFalse(search_allowed("最近黄金行情", dict(search=True), "黄金行情"))
+        self.assertTrue(search_allowed("联网查黄金行情", dict(search=True), "黄金行情"))
+
+    async def test_model_memory_boundaries(self):
+        from unittest.mock import patch
+
+        self.r.options["model_first"] = True
+        self.r.model.return_value = {"kind": "answer", "text": "回答"}
+        with patch(
+            "custom_components.assist_router.conversation.monotonic", return_value=100
+        ) as clock:
+            for i in range(21):
+                await self.say(str(i))
+            clock.return_value = 999
+            await self.say("继续")
+            history = self.r.model.call_args.args[2]
+            self.assertEqual(len(history), 40)
+            self.assertEqual(history[0]["content"], "1")
+            clock.return_value = 1899
+            await self.say("下一段")
+            self.assertEqual(self.r.model.call_args.args[2], [])
