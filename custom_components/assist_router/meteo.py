@@ -59,24 +59,30 @@ async def fetch(session, url, **params):
 
 async def read(hass, city):
     session = async_get_clientsession(hass)
-    places = await fetch(
-        session,
-        "https://geocoding-api.open-meteo.com/v1/search",
-        name=city,
-        language="zh",
-        count=10,
-    )
-    place = next(
-        (
-            p
-            for p in places.get("results", [])
-            if p["name"].removesuffix("市") == city
-            and p["feature_code"].startswith("PPL")
-        ),
-        None,
-    )
+    # Public city centres from GeoNames via Open-Meteo (not HA locations).
+    place = {
+        "杭州": {"latitude": 30.29365, "longitude": 120.16142},
+        "上海": {"latitude": 31.22222, "longitude": 121.45806},
+    }.get(city)
     if not place:
-        raise ValueError("city not found")
+        places = await fetch(
+            session,
+            "https://geocoding-api.open-meteo.com/v1/search",
+            name=city,
+            language="zh",
+            count=10,
+        )
+        place = next(
+            (
+                p
+                for p in places.get("results", [])
+                if p["name"].removesuffix("市") == city
+                and p["feature_code"].startswith("PPL")
+            ),
+            None,
+        )
+        if not place:
+            raise ValueError("city not found")
     data = await fetch(
         session,
         "https://api.open-meteo.com/v1/forecast",
@@ -112,6 +118,45 @@ async def read(hass, city):
     )
 
 
+async def refresh(router, key):
+    try:
+        async with asyncio.timeout(18):
+            data = await read(router.hass, key[0])
+    except (
+        TimeoutError,
+        ClientError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        IndexError,
+        AttributeError,
+    ) as exc:
+        _LOGGER.warning("Open-Meteo unavailable (%s)", type(exc).__name__)
+        data = None
+    finally:
+        router.weather_tasks.pop(key, None)
+    router.forecasts[key] = (monotonic() + (600 if data else 120), data)
+    return data
+
+
+async def cached(router, city):
+    key = (city, router.local_now().date())
+    now = monotonic()
+    router.forecasts = {k: v for k, v in router.forecasts.items() if v[0] > now}
+    if key in router.forecasts:
+        return router.forecasts[key][1]
+    # Do not stall a second spoken request behind an already slow upstream.
+    if key in router.weather_tasks:
+        return None
+    task = router.hass.async_create_task(refresh(router, key))
+    router.weather_tasks[key] = task
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=3.5)
+    except TimeoutError:
+        return None
+
+
 async def weather(router, u, decision, history):
     if not u.context.user_id:
         return "请先登录再查询天气。"
@@ -141,33 +186,14 @@ async def weather(router, u, decision, history):
     if not isinstance(query, str) or not query.strip():
         query = "天气预报"
     if decision.get("live") is not True:
-        now = monotonic()
-        key = (city, router.local_now().date())
-        try:
-            expires, data = router.forecasts.get(key, (0, None))
-            if expires <= now:
-                async with asyncio.timeout(6):
-                    data = await read(router.hass, city)
-                router.forecasts = {
-                    k: v for k, v in router.forecasts.items() if v[0] > now
-                }
-                router.forecasts[key] = (now + 600, data)
+        data = await cached(router, city)
+        if data:
             return dict(data, question=u.text, topic=query)
-        except (
-            TimeoutError,
-            ClientError,
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-            IndexError,
-            AttributeError,
-        ) as exc:
-            _LOGGER.warning("Open-Meteo unavailable (%s)", type(exc).__name__)
     public = city + "气象信息，" + query
     if search_allowed(u.text, router.options, public):
         answer = await router.model(
-            public + "。优先当地气象部门，核对日期和来源，无法核实请明确说明。",
+            public
+            + "。请查当地气象台或中国天气网城市逐日预报，按日期核实。周报概括七天主要趋势和降雨日期。只用两三句简短口语，开头说城市和时段，末尾简述来源，不用表格或星号。无法核实的日期不编造。",
             "search",
             [],
         )

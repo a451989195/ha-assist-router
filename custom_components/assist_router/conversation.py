@@ -49,6 +49,7 @@ class Router(conversation.ConversationEntity):
         self.options = {**entry.data, **getattr(entry, "options", {})}
         self.sessions = {}
         self.forecasts = {}
+        self.weather_tasks = {}
 
     @property
     def supported_languages(self):

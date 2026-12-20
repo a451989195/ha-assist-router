@@ -1249,6 +1249,9 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             continuous=True,
         )
         self.r.hass.config.time_zone = "Asia/Shanghai"
+        import asyncio
+
+        self.r.hass.async_create_task = asyncio.create_task
 
     async def test_weather_cities(self):
         from unittest.mock import patch
@@ -1322,7 +1325,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         from custom_components.assist_router import meteo
 
         places = dict(
-            results=[dict(name="上海", feature_code="PPLA", latitude=31, longitude=121)]
+            results=[dict(name="北京", feature_code="PPLA", latitude=31, longitude=121)]
         )
         rows = dict(
             time=[f"2026-01-0{i}" for i in range(1, 8)],
@@ -1337,10 +1340,41 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             daily=rows,
         )
         with patch.object(meteo, "fetch", side_effect=[places, data, places, data]):
-            forecast = await meteo.read(self.r.hass, "上海")
+            forecast = await meteo.read(self.r.hass, "北京")
             self.assertEqual(len(forecast["daily"]), 7)
             self.assertEqual(forecast["daily"]["2026-01-03"]["condition"], "小雨")
             self.assertNotIn("latitude", str(forecast))
             rows["time"][0] = "2025-12-31"
             with self.assertRaises(ValueError):
-                await meteo.read(self.r.hass, "上海")
+                await meteo.read(self.r.hass, "北京")
+
+    async def test_meteo_background(self):
+        import asyncio
+        from unittest.mock import patch
+        from custom_components.assist_router import meteo
+
+        self.enable_meteo()
+        ready = asyncio.Event()
+
+        async def slow(*args):
+            await ready.wait()
+            return {"city": "杭州"}
+
+        with patch.object(meteo, "read", side_effect=slow) as read:
+            first = asyncio.create_task(meteo.cached(self.r, "杭州"))
+            await asyncio.sleep(0)
+            self.assertIsNone(await meteo.cached(self.r, "杭州"))
+            ready.set()
+            self.assertEqual(await first, await meteo.cached(self.r, "杭州"))
+            read.assert_awaited_once()
+            self.assertFalse(self.r.weather_tasks)
+
+    async def test_meteo_retry_cooldown(self):
+        from unittest.mock import patch
+        from custom_components.assist_router import meteo
+
+        self.enable_meteo()
+        with patch.object(meteo, "read", side_effect=TimeoutError) as read:
+            for _ in range(2):
+                self.assertIsNone(await meteo.cached(self.r, "上海"))
+            read.assert_awaited_once()
