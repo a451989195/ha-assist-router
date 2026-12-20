@@ -27,8 +27,9 @@ async def async_setup(hass, config):
     await hass.http.async_register_static_paths(
         [
             StaticPathConfig(
-                "/assist_router/sky.js", str(Path(__file__).with_name("sky.js")), False
+                f"/assist_router/{name}", str(Path(__file__).with_name(name)), False
             )
+            for name in ("sky.js", "lake.js", "lake.jpg")
         ]
     )
     return True
