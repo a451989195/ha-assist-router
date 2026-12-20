@@ -536,3 +536,109 @@ class AssistLake extends HTMLElement{
  }
 }
 if(!customElements.get('assist-lake'))customElements.define('assist-lake',AssistLake);
+
+// Energy uses the same lake surface and native HA statistics cards.
+const energyStyle = `
+#view{overflow-y:auto}
+#screen.energy-screen{position:relative;width:100%;height:auto;min-height:100%;padding:17px 24px 24px;background:none;overflow:visible;transform:none}
+.energy-screen header{height:auto;min-height:79px;gap:12px}
+.energy-screen header h1{font-size:31px}
+.energy-screen main{display:block}
+.energy-screen .meters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-bottom:18px}
+.energy-screen .meter{padding:16px;display:grid;gap:12px}
+.energy-screen .meter .hdr{justify-content:space-between;flex-wrap:wrap;gap:6px}
+.energy-screen .meter .caption{display:flex;align-items:center;gap:8px}
+.energy-screen .meter .sym{width:34px;height:34px;color:var(--meter-color)}
+.energy-screen .reading{font-size:32px;font-weight:570;letter-spacing:-1px;line-height:1.2}
+.energy-screen .reading small{font-size:14px;letter-spacing:0;color:var(--sub);margin-left:5px}
+.energy-screen .meter footer{color:var(--sub);font-size:14px}
+.energy-screen .meter footer strong{color:white;font-weight:560}
+.energy-screen .plots{display:grid;gap:14px}
+.energy-screen .plot{padding:14px 16px;min-width:0;--primary-text-color:#fff;--secondary-text-color:#ffffffbb;--divider-color:#ffffff26;--card-background-color:transparent;--ha-card-background:transparent;--ha-card-border-width:0px;--ha-card-box-shadow:none;--ha-card-border-radius:0px}
+.energy-screen .plot h2{margin:0 0 10px;padding:0;flex-wrap:wrap}
+.energy-screen .totals{display:flex;flex-wrap:wrap;gap:6px 12px;color:var(--sub);font-size:12px;font-weight:500;margin-left:auto}
+.energy-screen .totals b{color:white;font-weight:560}
+.energy-screen .native{min-width:0;min-height:130px;color:var(--sub);display:grid;align-items:center}
+.energy-screen .native>*{min-width:0}
+.energy-screen hui-statistics-graph-card{display:block}
+.energy-screen .notice{padding:24px;text-align:center}
+#screen.energy-screen.energy-narrow{padding:12px 14px max(24px,env(safe-area-inset-bottom))}
+.energy-screen.energy-narrow .top{display:none}
+.energy-screen.energy-narrow header{min-height:60px}
+.energy-screen.energy-narrow header h1{font-size:24px}
+.energy-screen.energy-narrow .meters{grid-template-columns:1fr;gap:10px;margin-bottom:16px}
+.energy-screen.energy-narrow .meter{padding:12px 14px;gap:8px;grid-template-columns:minmax(0,1fr) auto}
+.energy-screen.energy-narrow .meter .hdr{grid-column:1/-1}
+.energy-screen.energy-narrow .meter footer{align-self:center}
+.energy-screen.energy-narrow .meter .reading{font-size:29px}
+.energy-screen.energy-narrow .plot{padding:12px 10px}
+.energy-screen.energy-narrow .plot h2{font-size:18px}
+.energy-screen.energy-narrow .totals{width:100%;margin:0}
+.energy-screen.energy-narrow .title svg{width:26px;height:26px}
+`;
+class AssistLakeEnergy extends HTMLElement {
+ constructor(){
+   super();
+   this.attachShadow({mode:'open'}).innerHTML='<style>'+style+energyStyle+'</style><div id="view"><div id="screen" class="b energy-screen"></div></div>';
+   this.view=this.shadowRoot.querySelector('#view');
+   this.screen=this.shadowRoot.querySelector('#screen');
+   this.resize=()=>{
+     const height=window.visualViewport?.height||window.innerHeight;
+     this.view.style.height=Math.max(180,Math.floor(height-Math.max(0,this.view.getBoundingClientRect().top)))+'px';
+     this.screen.classList.toggle('energy-narrow',this.view.clientWidth<720);
+   };
+   this.observer=new ResizeObserver(this.resize);
+ }
+ setConfig(config){
+   if(!Array.isArray(config.meters)||config.meters.length!==3||!Array.isArray(config.plots)||config.plots.length!==2||!config.month_day||!/^\/[\w-]+\/[\w-]+$/.test(config.home))throw Error('能耗配置不完整');
+   this.config=config;this.day=undefined;this.graphs=[];this.generation=(this.generation||0)+1;
+   this.screen.innerHTML=`<div class="top"><time></time></div><header><div class="title">${icon('chart')}<h1>能耗</h1></div><button class="chip energy" aria-label="返回首页">${icon('home')}返回首页</button></header><main><section><h2>最新用电</h2><div class="meters"></div></section><section class="plots"></section></main>`;
+   this.screen.querySelector('button').onclick=()=>{
+     history.pushState(null,'',this.config.home);
+     window.dispatchEvent(new CustomEvent('location-changed'));
+   };
+   this.screen.querySelector('.plots').innerHTML=config.plots.map(plot=>`<section class="panel plot"><h2>${esc(plot.title)}<span class="totals"></span></h2><div class="native"></div></section>`).join('');
+   this.clock();this.update();
+ }
+ set hass(hass){this.h=hass;this.update()}
+ connectedCallback(){this.observer.observe(this.view);window.addEventListener('resize',this.resize);window.visualViewport?.addEventListener('resize',this.resize);this.timer=setInterval(()=>{this.clock();this.resize()},30000);this.resize();this.update()}
+ disconnectedCallback(){this.observer.disconnect();window.removeEventListener('resize',this.resize);window.visualViewport?.removeEventListener('resize',this.resize);clearInterval(this.timer)}
+ clock(){const date=new Date();const time=this.screen.querySelector('time');if(time)time.textContent=date.toTimeString().slice(0,5)+'　'+(date.getMonth()+1)+'月'+date.getDate()+'日　星期'+week[date.getDay()]}
+ value(id){const state=this.h.states[id];return state&&state.state.trim()&&valid(Number(state.state))?esc(state.state):'—'}
+ update(){
+   if(!this.config||!this.h)return;
+   this.screen.querySelector('.meters').innerHTML=this.config.meters.map(m=>{
+     const date=this.h.states[m.daily]?.attributes?.sample_date||'等待读数';
+     return `<div class="panel meter" style="--meter-color:${esc(m.color)}"><div class="hdr"><div class="caption">${sym('chart')}${esc(m.name)}</div><span class="sub">${esc(date)}</span></div><div class="reading">${this.value(m.daily)}<small>度</small></div><footer>近 7 天　<strong>${this.value(m.weekly)}</strong> 度</footer></div>`;
+   }).join('');
+   const plots=this.screen.querySelectorAll('.plot');
+   this.config.plots.forEach((plot,i)=>{
+     plots[i].querySelector('.totals').innerHTML=plot.totals.map(id=>`<b>${esc(this.h.states[id]?.attributes?.display||'—')}</b>`).join('');
+   });
+   const day=Number(this.h.states[this.config.month_day]?.state);
+   const next=Number.isInteger(day)&&day>=1&&day<=31?day:0;
+   if(next!==this.day){this.day=next;this.renderGraphs()}
+   this.graphs.forEach(graph=>graph.hass=this.h);
+ }
+ async renderGraphs(){
+   const epoch=++this.generation;
+   const slots=[...this.screen.querySelectorAll('.native')];
+   this.graphs=[];
+   slots.forEach(slot=>slot.innerHTML='<p class="notice">'+(this.day===1?'本月首日，等待首笔日用量。':this.day===0?'等待本月统计。':'正在加载本月统计…')+'</p>');
+   if(this.day<2)return;
+   try{
+     const helpers=await window.loadCardHelpers();
+     if(epoch!==this.generation)return;
+     this.config.plots.forEach((plot,i)=>{
+       const graph=helpers.createCardElement({...plot.graph,days_to_show:this.day-1-1/24});
+       graph.hass=this.h;
+       this.graphs.push(graph);
+       slots[i].replaceChildren(graph);
+     });
+   }catch{
+     if(epoch===this.generation)slots.forEach(slot=>slot.innerHTML='<p class="notice">本月统计暂不可用，请刷新重试。</p>');
+   }
+ }
+ getCardSize(){return 8}
+}
+if(!customElements.get('assist-lake-energy'))customElements.define('assist-lake-energy',AssistLakeEnergy);
