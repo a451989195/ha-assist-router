@@ -1,7 +1,7 @@
 // Landscape dashboard. Entities and labels are supplied by the dashboard owner.
 const style = `
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-:host{display:block;width:100%;margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#151931;color:white;font-variant-numeric:tabular-nums}
+:host{display:block;min-width:0;max-width:100%;width:100%;margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#151931;color:white;font-variant-numeric:tabular-nums}
 button,input{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer;transition:transform .16s}
 button:active{transform:scale(.965)}
@@ -156,7 +156,7 @@ h2 .meta{margin-left:auto;font-size:12px;font-weight:500;letter-spacing:0;opacit
 .b .energy svg{color:#915c2b!important}
 .b .top,.b header{ text-shadow:0 1px 8px #2119362b }
 :host{--tap:44px;line-height:normal}
-#view{height:100vh;height:100dvh;overflow:auto}
+#view{height:100vh;height:100dvh;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;min-width:0;max-width:100%;-webkit-overflow-scrolling:touch}
 #screen{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 #screen button{touch-action:manipulation}
 button[disabled]{opacity:.42;cursor:default}
@@ -188,11 +188,60 @@ button.weatherhead{text-align:left;width:100%}
 #screen .chip.warn{background:#5c2b30c9;color:#ffe2b5}
 .tempdesc span{font-size:15px}
 .nowday{font-size:12px}
-#screen.phone{width:360px;height:auto;padding:10px 14px 22px}
-.phone main{display:block}.phone .col{margin-top:14px}
-.phone header{height:auto;flex-wrap:wrap;gap:9px}.phone .metas{order:3;flex-wrap:wrap}
-.phone .title h1{font-size:24px}.phone .title svg{width:26px}
-.phone .top{height:33px}.phone .chip{font-size:12px;padding:0 10px}
+/* In a panel the custom element can have display:contents. Only the inner
+   viewport has a reliable box. Narrow layouts flow without a scaled canvas. */
+.jump{display:none}
+#screen.compact{position:relative;width:100%;height:auto;min-height:100%;padding:12px 14px max(24px,env(safe-area-inset-bottom));background:none;overflow:visible}
+.compact .top{display:none}
+.compact header{height:auto;flex-wrap:wrap;gap:10px;padding:0 1px}
+.compact .metas{gap:6px}
+.compact .metas .chip:nth-child(3){display:flex}
+.compact .title h1{font-size:24px}
+.compact .title svg{width:26px}
+#screen.compact .chip{font-size:12px;padding:0 10px;height:40px;justify-content:center}
+.compact .chip svg{width:16px;height:16px}
+.compact .jump{display:grid;position:sticky;top:4px;z-index:3;-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;border-radius:16px;padding:3px;background:#201933be;margin:12px 0}
+.compact .jump button{height:39px;font-weight:550;border-radius:14px;font-size:14px;color:white}
+.compact .jump button:active{background:#ffffff36}
+.compact h2{font-size:18px;margin-bottom:8px}
+.compact main{gap:14px}
+.compact .col{scroll-margin-top:10px}
+.compact .ac .ctrl{gap:6px}
+.compact .right .ac{padding:10px 12px}
+.compact .tile,.compact .dim .tile{padding-left:10px;padding-right:10px;gap:7px}
+.compact .curtain{padding:10px}
+.compact .hourly{touch-action:pan-x pan-y}
+.compact .hint{position:sticky;bottom:16px;display:table;margin:auto;left:auto;transform:none}
+.compact .hint:empty{display:none}
+.compact.portrait .right{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,109px)!important}
+.compact.portrait .stack.left{grid-template-rows:380px 88px 88px}
+.compact.portrait header{flex-wrap:nowrap}
+.compact.portrait .side .round{display:none}
+.compact.portrait .metas .chip:nth-child(4){display:none}
+#screen.compact.portrait .chip{padding:0 8px}
+.compact.portrait .energy svg:last-child{display:none}
+.compact.portrait .title{white-space:nowrap}
+.compact.portrait .jump{margin:8px 0}
+.phone main{display:block}
+.phone .col+.col{margin-top:20px}
+.phone .metas{order:3;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.phone .stack.left{grid-template-rows:365px 88px 88px;height:auto}
+.phone .weatherhead{height:90px}
+.phone .weather{padding:12px}
+.phone .hourly{padding:8px 0}
+.phone .hourly div{gap:4px}
+.phone .rack .ctrl button{width:39px}
+.phone .ac .ctrl button{font-size:14px}
+#screen.small{padding-left:9px;padding-right:9px;--space:7px}
+#screen.small .chip{padding:0 5px;gap:4px}
+.small .sym{width:30px;height:30px}
+.small .caption{font-size:13px}
+.small .curtain .hdr,.small .rack .hdr{gap:5px}
+.small .rack{padding-left:10px;padding-right:10px}
+.small .current{font-size:45px}
+.small .bigicon{width:82px}
+.small .tile,.small .dim .tile{padding-left:7px;padding-right:7px;gap:5px}
+.small .curtain{padding:7px}
 @media(prefers-reduced-transparency:reduce){#screen.b{--tile:#252337;--glass:none}}
 `;
 const symbols={
@@ -285,7 +334,15 @@ class AssistLake extends HTMLElement{
    this.daily=[];this.hourly=[];this.version=0;this.subs=[];this.pending=new Set();
    this.resize=()=>this.layout();
    this.observer=new ResizeObserver(this.resize);
+   // HA can insert its toolbar after the panel has measured itself.
+   this.visibility=new IntersectionObserver(this.resize,{threshold:[0,1]});
    this.screen.addEventListener("click",e=>{
+     const jump=e.target.closest("button[data-jump]");
+     if(jump){
+       const col=this.screen.querySelectorAll(".col")[Number(jump.dataset.jump)];
+       this.view.scrollTop=Math.max(0,col.getBoundingClientRect().top-this.view.getBoundingClientRect().top+this.view.scrollTop-jump.parentElement.offsetHeight-12);
+       return;
+     }
      const item=e.target.closest("button[data-act]");
      if(item)this.run(Number(item.dataset.i),item.dataset.act);
    });
@@ -320,12 +377,14 @@ class AssistLake extends HTMLElement{
    if(!prev||this.cfg.entities.some(id=>prev.states[id]!==h.states[id]))this.render();
  }
  connectedCallback(){
-   this.observer.observe(this);window.addEventListener("resize",this.resize);
+   this.visibility.observe(this.view);this.observer.observe(this.view);window.addEventListener("resize",this.resize);
+   window.visualViewport?.addEventListener("resize",this.resize);
    this.timer=setInterval(()=>{this.clock();this.layout()},30000);
    this.start();this.render();this.layout();
  }
  disconnectedCallback(){
-   this.observer.disconnect();window.removeEventListener("resize",this.resize);
+   this.visibility.disconnect();this.observer.disconnect();window.removeEventListener("resize",this.resize);
+   window.visualViewport?.removeEventListener("resize",this.resize);
    clearInterval(this.timer);this.stop();
  }
  stop(){this.version++;this.active=false;this.subs.splice(0).forEach(fn=>fn())}
@@ -344,18 +403,28 @@ class AssistLake extends HTMLElement{
    }
  }
  layout(){
-   const w=this.clientWidth;
+   const rect=this.view.getBoundingClientRect();
+   const w=this.view.clientWidth;
    if(!w)return;
-   const top=Math.max(0,this.getBoundingClientRect().top);
-   const h=Math.max(300,window.innerHeight-top);
-   const phone=w<650,portrait=!phone&&w/h<1.04;
-   const base=phone?360:portrait?768:1024,bh=portrait?1024:768;
-   const sx=w/base,sy=phone?sx:Math.max(.76*sx,Math.min(h/bh,1.12*sx));
-   this.screen.className='b'+(phone?' phone':portrait?' portrait':'');
-   this.screen.style.transform='scale('+sx+','+sy+')';
-   this.view.style.overflow=phone||bh*sy>h+1?'auto':'hidden';
+   const viewport=window.visualViewport;
+   const height=viewport?.scale===1?viewport.height:window.innerHeight;
+   const h=Math.max(180,Math.floor(height-Math.max(0,rect.top)));
+   const portrait=w>=740&&h>=885&&w/h<1.04;
+   const compact=!portrait&&(w<940||h<560);
    this.view.style.height=h+'px';
-   this.screen.style.top=(!phone?Math.max(0,(h-bh*sy)/2):0)+'px';
+   if(compact){
+     this.screen.className='b compact '+(w<640?'phone':'portrait')+(w<360?' small':'');
+     this.screen.style.transform='none';
+     this.screen.style.top='0';
+     this.view.style.overflowY='auto';
+     return;
+   }
+   const base=portrait?768:1024,bh=portrait?1024:768;
+   const sx=w/base,sy=Math.max(.76*sx,Math.min(h/bh,1.12*sx));
+   this.screen.className=portrait?'b portrait':'b';
+   this.screen.style.transform='scale('+sx+','+sy+')';
+   this.view.style.overflowY=bh*sy>h+1?'auto':'hidden';
+   this.screen.style.top=Math.max(0,(h-bh*sy)/2)+'px';
  }
  state(i){return this.h.states[this.cfg.entities[i]]}
  attr(i){return this.state(i)?.attributes||{}}
@@ -455,7 +524,8 @@ class AssistLake extends HTMLElement{
    if(!this.isConnected||!this.cfg||!this.h||this.drag)return;
    const offset=this.screen.querySelector('.hourly')?.scrollLeft||0;
    const count=fixtures.filter((_,i)=>this.state(i+10)?.state==='on').length;
-   this.screen.innerHTML=defs()+this.header(count)+'<main>'+
+   this.screen.innerHTML=defs()+this.header(count)+
+    '<nav class="jump" aria-label="快速定位"><button data-jump="0">卫浴与天气</button><button data-jump="1">灯光</button><button data-jump="2">空调与窗帘</button></nav><main>'+
     column('卫浴与天气','left',this.weather()+this.cover(7)+'<div class="pair">'+this.bath(8)+this.bath(9)+'</div>')+
     column('全屋照明','middle',fixtures.map((_,i)=>this.light(i+10)).join(''),count+' / 12 开启')+
     column('空调与窗帘','right',[22,23,24,25].map(i=>this.ac(i)).join('')+'<div class="pair">'+this.cover(26)+this.cover(27)+'</div>')+
