@@ -245,6 +245,8 @@ button.weatherhead{text-align:left;width:100%}
 @media(prefers-reduced-transparency:reduce){#screen.b{--tile:#252337;--glass:none}}
 `;
 const symbols={
+ev:'<rect x="4" y="3" width="10" height="18" rx="2"/><path d="M7 6h4m-4 4h4m3 2h2c2 0 3 2 3 4v2h2V7l-3-3m-1 3h4"/>',
+flame:'<path d="M12 2c2 5 1 7 4 10 2-3 3-4 3-4 5 7 2 14-7 14-8 0-11-8-5-14 0 5 2 5 3 4 1-3 2-7 2-10Z"/>',
 home:'<path d="M2 11 12 2l10 9M5 10v10a1 1 0 0 0 1 1h4v-7h4v7h4a1 1 0 0 0 1-1V10" stroke-width="2.4"/>',
 bulb:'<path d="M9 16c0-3-3.5-4.4-3.5-8a6.5 6.5 0 0 1 13 0c0 3.6-3.5 5-3.5 8ZM9.5 19h5M11 22h2"/>',
 ceiling:'<path d="M3 6h18v2c0 3-2 5-5 5H8c-3 0-5-2-5-5ZM12 16v4M5 15l-2 3M19 15l2 3"/>',
@@ -575,6 +577,28 @@ const energyStyle = `
 .energy-screen.energy-narrow .plot h2{font-size:18px}
 .energy-screen.energy-narrow .totals{width:100%;margin:0}
 .energy-screen.energy-narrow .title svg{width:26px;height:26px}
+
+/* Four compact meter cards; the original three-meter configuration remains supported. */
+.energy-compact .meters{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.energy-compact .meter{padding:11px 13px;gap:6px;display:flex;flex-direction:column;min-height:104px;justify-content:center}
+.energy-compact .meter .caption{gap:7px;font-size:14px;letter-spacing:0}
+.energy-compact .meter .sym{width:28px;height:28px}
+.energy-compact .meter .sym svg{width:18px;height:18px}
+.energy-compact .meter .reading{font-size:29px;line-height:1.06;white-space:nowrap}
+.energy-compact .meter .reading small{margin-left:4px;font-size:13px}
+.energy-compact .meter footer{display:grid;grid-template-columns:1fr 1fr;gap:8px;white-space:normal;align-self:auto;font-size:12px}
+.energy-compact .meter footer div{min-width:0;display:flex;flex-direction:column;gap:2px}
+.energy-compact .meter footer div+div{border-left:1px solid var(--line);padding-left:9px}
+.energy-compact .meter footer strong{margin:0;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.energy-compact .meter footer span{font-size:11px;white-space:nowrap}
+.energy-compact .meter-date{font-size:12px;color:var(--sub)}
+.energy-compact .reading-date{font-size:11px}
+.energy-screen.energy-compact.energy-narrow .meters{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:14px}
+.energy-screen.energy-compact.energy-narrow .meter{padding:10px 12px;gap:5px;min-height:115px}
+.energy-screen.energy-compact.energy-narrow .meter .reading{font-size:28px}
+.energy-screen.energy-compact.energy-tiny .meter{padding:9px}
+.energy-screen.energy-compact.energy-tiny .meter .reading{font-size:25px}
+.energy-screen.energy-compact.energy-tiny .meter footer strong{font-size:13px}
 `;
 class AssistLakeEnergy extends HTMLElement {
  constructor(){
@@ -586,13 +610,16 @@ class AssistLakeEnergy extends HTMLElement {
      const height=window.visualViewport?.height||window.innerHeight;
      this.view.style.height=Math.max(180,Math.floor(height-Math.max(0,this.view.getBoundingClientRect().top)))+'px';
      this.screen.classList.toggle('energy-narrow',this.view.clientWidth<720);
+     this.screen.classList.toggle('energy-tiny',this.view.clientWidth<350);
    };
    this.observer=new ResizeObserver(this.resize);
  }
  setConfig(config){
-   if(!Array.isArray(config.meters)||config.meters.length!==3||!Array.isArray(config.plots)||config.plots.length!==2||!config.month_day||!/^\/[\w-]+\/[\w-]+$/.test(config.home))throw Error('能耗配置不完整');
-   this.config=config;this.day=undefined;this.graphs=[];this.generation=(this.generation||0)+1;
-   this.screen.innerHTML=`<div class="top"><time></time></div><header><div class="title">${icon('chart')}<h1>能耗</h1></div><button class="chip energy" aria-label="返回首页">${icon('home')}返回首页</button></header><main><section><h2>最新用电</h2><div class="meters"></div></section><section class="plots"></section></main>`;
+   if(!Array.isArray(config.meters)||![3,4].includes(config.meters.length)||!Array.isArray(config.plots)||config.plots.length!==2||!config.month_day||!/^\/[\w-]+\/[\w-]+$/.test(config.home))throw Error('能耗配置不完整');
+   this.config=config;this.day=undefined;this.graphs=[];this.weeklyCache=new Map();this.generation=(this.generation||0)+1;
+   this.compact=config.meters.length===4;
+   this.screen.classList.toggle('energy-compact',this.compact);
+   this.screen.innerHTML=`<div class="top"><time></time></div><header><div class="title">${icon('chart')}<h1>能耗</h1></div><button class="chip energy" aria-label="返回首页">${icon('home')}返回首页</button></header><main><section><h2>${this.compact?'最新能耗':'最新用电'}<span class="meta meter-date"></span></h2><div class="meters"></div></section><section class="plots"></section></main>`;
    this.screen.querySelector('button').onclick=()=>{
      history.pushState(null,'',this.config.home);
      window.dispatchEvent(new CustomEvent('location-changed'));
@@ -601,15 +628,54 @@ class AssistLakeEnergy extends HTMLElement {
    this.clock();this.update();
  }
  set hass(hass){this.h=hass;this.update()}
- connectedCallback(){this.observer.observe(this.view);window.addEventListener('resize',this.resize);window.visualViewport?.addEventListener('resize',this.resize);this.timer=setInterval(()=>{this.clock();this.resize()},30000);this.resize();this.update()}
+ connectedCallback(){this.observer.observe(this.view);window.addEventListener('resize',this.resize);window.visualViewport?.addEventListener('resize',this.resize);this.timer=setInterval(()=>{this.clock();this.resize();this.update()},30000);this.resize();this.update()}
  disconnectedCallback(){this.observer.disconnect();window.removeEventListener('resize',this.resize);window.visualViewport?.removeEventListener('resize',this.resize);clearInterval(this.timer)}
  clock(){const date=new Date();const time=this.screen.querySelector('time');if(time)time.textContent=date.toTimeString().slice(0,5)+'　'+(date.getMonth()+1)+'月'+date.getDate()+'日　星期'+week[date.getDay()]}
  value(id){const state=this.h.states[id];return state&&state.state.trim()&&valid(Number(state.state))?esc(state.state):'—'}
+ weekly(m,date){
+   if(!m.statistic)return this.value(m.weekly);
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return '—';
+   // These meter statistics are recorded at Beijing local day boundaries.
+   const end=Date.parse(date+'T00:00:00+08:00')+86400000;
+   if(!Number.isFinite(end))return '—';
+   const cache=this.weeklyCache;
+   let record=cache.get(m.statistic);
+   if(!record||record.date!==date){
+     record={date,value:'—',nextCheck:0};
+     cache.set(m.statistic,record);
+   }
+   if(Date.now()<record.nextCheck||record.pending)return record.value;
+   record.pending=true;
+   this.h.callWS({
+     type:'recorder/statistics_during_period',
+     statistic_ids:[m.statistic],
+     start_time:new Date(end-7*86400000).toISOString(),
+     end_time:new Date(end).toISOString(),
+     period:'day',types:['change']
+   }).then(result=>{
+     const rows=result[m.statistic]||[];
+     const complete=rows.length===7&&rows.every((row,i)=>row.start===end-(7-i)*86400000&&Number.isFinite(row.change));
+     record.value=complete?rows.reduce((sum,row)=>sum+row.change,0).toFixed(2):'—';
+     record.nextCheck=Date.now()+(complete?600000:120000);
+   }).catch(()=>{
+     record.nextCheck=Date.now()+120000;
+   }).finally(()=>{
+     record.pending=false;
+     if(cache===this.weeklyCache&&cache.get(m.statistic)===record&&this.isConnected)this.update();
+   });
+   return record.value;
+ }
  update(){
    if(!this.config||!this.h)return;
-   this.screen.querySelector('.meters').innerHTML=this.config.meters.map(m=>{
-     const date=this.h.states[m.daily]?.attributes?.sample_date||'等待读数';
-     return `<div class="panel meter" style="--meter-color:${esc(m.color)}"><div class="hdr"><div class="caption">${sym('chart')}${esc(m.name)}</div><span class="sub">${esc(date)}</span></div><div class="reading">${this.value(m.daily)}<small>度</small></div><footer>近 7 天　<strong>${this.value(m.weekly)}</strong> 度</footer></div>`;
+   const dates=this.config.meters.map(m=>this.h.states[m.daily]?.attributes?.sample_date);
+   const shared=this.compact&&dates.every(d=>d&&d===dates[0]);
+   this.screen.querySelector('.meter-date').textContent=shared?'抄表 '+dates[0]:'';
+   this.screen.querySelector('.meters').innerHTML=this.config.meters.map((m,i)=>{
+     const date=dates[i]||'等待读数';
+     if(!this.compact)return `<div class="panel meter" style="--meter-color:${esc(m.color)}"><div class="hdr"><div class="caption">${sym('chart')}${esc(m.name)}</div><span class="sub">${esc(date)}</span></div><div class="reading">${this.value(m.daily)}<small>度</small></div><footer>近 7 天　<strong>${this.value(m.weekly)}</strong> 度</footer></div>`;
+     const unit=esc(m.unit||'度');
+     const symbol=m.kind==='gas'?'flame':m.kind==='ev'?'ev':'home';
+     return `<div class="panel meter" style="--meter-color:${esc(m.color)}"><div class="hdr"><div class="caption">${sym(symbol)}${esc(m.name)}</div></div><div class="reading">${this.value(m.daily)}<small>${unit}</small></div><footer><div><span>近 7 天</span><strong>${this.weekly(m,dates[i])}</strong></div><div><span>本月</span><strong>${this.value(m.monthly)}</strong></div></footer>${shared?'':'<span class="sub reading-date">'+esc(date)+'</span>'}</div>`;
    }).join('');
    const plots=this.screen.querySelectorAll('.plot');
    this.config.plots.forEach((plot,i)=>{

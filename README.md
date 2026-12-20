@@ -12,7 +12,7 @@
 
 ## v3.4 平板首页
 
-可选的 `custom:assist-lake` 单卡面板，模块为 `/assist_router/lake.js?v=3.4.3`。墙纸由本集成提供，无外部资源。原 dashboard 不会自动更改。使用前单独备份视图，保留设备顺序并逐项核对权限。回退时先还原视图，再移除对应模块。
+可选的 `custom:assist-lake` 单卡面板，模块为 `/assist_router/lake.js?v=3.4.4`。墙纸由本集成提供，无外部资源。原 dashboard 不会自动更改。使用前单独备份视图，保留设备顺序并逐项核对权限。回退时先还原视图，再移除对应模块。
 
 配置中 `city` 为天气城市，`energy` 为站内仪表盘路径，`labels` 与 `entities` 一一对应。实体按以下顺序配置，索引从零开始。
 
@@ -23,7 +23,7 @@
 
 按钮使用当前 HA 会话的权限调用固定服务，状态来自实体回报。点击浴霸或空调标题打开 HA 详情。无连接或实体不可用时不会生成模拟设备状态。
 
-能耗页可选用 `custom:assist-lake-energy` 单卡面板，与首页共用落日湖墙纸和玻璃卡片风格。配置 `home` 返回路径、`month_day` 自然月日号实体、三项 `meters`（`name`、`daily`、`weekly`、`color`）及两项 `plots`（`title`、月累计实体列表 `totals`、原生 HA 统计图配置 `graph`）。图表随日号切换本月范围，月首无日读数时显示等待提示。配置及统计数据均由当前 HA 会话提供。
+能耗页可选用 `custom:assist-lake-energy` 单卡面板，与首页共用落日湖墙纸和玻璃卡片风格。配置 `home` 返回路径、`month_day` 自然月日号实体、四项 `meters`（`name`、`daily`、`weekly`、`monthly`、`color`、`unit` 和 `kind`，类型可选 home、ev、gas）及两项 `plots`（`title`、月累计实体列表 `totals`、原生 HA 统计图配置 `graph`）。宽屏四卡同排，窄屏两列。每卡显示单日、近七日和本月累计。没有近七日实体的燃气表可用 `statistic` 指定按北京时间日结的 HA 长期统计 ID，按抄表日计算连续七天，缺日时显示 —。旧版三卡配置仍可使用。图表随日号切换本月范围，月首无日读数时显示等待提示。配置及统计数据均由当前 HA 会话提供。
 
 ## v3.3 天气卡片
 
