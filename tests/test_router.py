@@ -1239,3 +1239,108 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             await self.say(sentence)
             await self.say("确认")
         self.call.assert_not_called()
+
+    def enable_meteo(self):
+        self.r.options.update(
+            model_first=True,
+            open_meteo=True,
+            home_city="杭州",
+            auto_search=True,
+            continuous=True,
+        )
+        self.r.hass.config.time_zone = "Asia/Shanghai"
+
+    async def test_weather_cities(self):
+        from unittest.mock import patch
+
+        self.enable_meteo()
+        with patch(
+            "custom_components.assist_router.meteo.read", new_callable=AsyncMock
+        ) as read:
+            read.side_effect = [dict(city="杭州"), dict(city="上海")]
+            for text, city in [
+                ("明天天气怎么样", ""),
+                ("后天呢", "杭州"),
+                ("上海呢", "上海市"),
+                ("未来一周呢", "上海"),
+            ]:
+                self.r.model.side_effect = [dict(kind="weather", city=city), "多云"]
+                result = await self.say(text)
+                self.assertTrue(result.continue_conversation)
+                self.assertIn(
+                    city.removesuffix("市") or "杭州",
+                    result.response.async_set_speech.call_args.args[0],
+                )
+            self.assertEqual(
+                [x.args[1] for x in read.await_args_list], ["杭州", "上海"]
+            )
+            self.r.model.side_effect = [dict(kind="weather", city="上海")]
+            await self.say("后天呢", "different")
+            self.assertEqual(self.r.model.await_args.args[1], "dispatch")
+            self.call.assert_not_called()
+
+    async def test_weather_public_search(self):
+        from unittest.mock import patch
+
+        self.enable_meteo()
+        with patch(
+            "custom_components.assist_router.meteo.read", side_effect=TimeoutError
+        ) as read:
+            for live in (True, False):
+                self.r.model.side_effect = [
+                    dict(kind="weather", city="", query="气象预警", live=live),
+                    "来源测试",
+                ]
+                await self.say("有预警吗")
+                self.assertEqual(self.r.model.await_args.args[1:], ("search", []))
+                self.assertIn("杭州", self.r.model.await_args.args[0])
+            read.assert_awaited_once()
+            self.r.options["auto_search"] = False
+            self.r.model.side_effect = [dict(kind="weather", city="", live=True)]
+            await self.say("有预警吗")
+            self.assertEqual(self.r.model.await_args.args[1], "dispatch")
+
+    async def test_weather_no_network(self):
+        from unittest.mock import patch
+
+        self.enable_meteo()
+        with patch(
+            "custom_components.assist_router.meteo.read", new_callable=AsyncMock
+        ) as read:
+            for text, city in [
+                ("不要联网查天气", ""),
+                ("我家附近天气", ""),
+                ("测试小区天气", "测试小区"),
+                ("今天呢", "其他城市"),
+            ]:
+                self.r.model.side_effect = [dict(kind="weather", city=city)]
+                await self.say(text)
+            read.assert_not_awaited()
+
+    async def test_weather_daily(self):
+        from unittest.mock import patch
+        from custom_components.assist_router import meteo
+
+        places = dict(
+            results=[dict(name="上海", feature_code="PPLA", latitude=31, longitude=121)]
+        )
+        rows = dict(
+            time=[f"2026-01-0{i}" for i in range(1, 8)],
+            weather_code=[61] * 7,
+            temperature_2m_min=[3] * 7,
+            temperature_2m_max=[8] * 7,
+            precipitation_sum=[1] * 7,
+            precipitation_probability_max=[80] * 7,
+        )
+        data = dict(
+            current=dict(time="2026-01-01T12:00", weather_code=3, temperature_2m=6),
+            daily=rows,
+        )
+        with patch.object(meteo, "fetch", side_effect=[places, data, places, data]):
+            forecast = await meteo.read(self.r.hass, "上海")
+            self.assertEqual(len(forecast["daily"]), 7)
+            self.assertEqual(forecast["daily"]["2026-01-03"]["condition"], "小雨")
+            self.assertNotIn("latitude", str(forecast))
+            rows["time"][0] = "2025-12-31"
+            with self.assertRaises(ValueError):
+                await meteo.read(self.r.hass, "上海")

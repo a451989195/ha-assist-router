@@ -49,6 +49,7 @@ class RouterOptions(OptionsFlow):
                         "continuous",
                         "direct_lights",
                         "autonomous",
+                        "open_meteo",
                     )
                 }
                 | {

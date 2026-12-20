@@ -17,9 +17,10 @@ from homeassistant.helpers import intent
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.exceptions import HomeAssistantError
 
-from . import autonomous, provider
+from . import autonomous, meteo, provider
 from .semantic import (
     DEVICE_DISPATCH,
+    WEATHER_DISPATCH,
     DISPATCH,
     FORECAST,
     STYLE,
@@ -47,6 +48,7 @@ class Router(conversation.ConversationEntity):
         self._attr_unique_id = entry.entry_id
         self.options = {**entry.data, **getattr(entry, "options", {})}
         self.sessions = {}
+        self.forecasts = {}
 
     @property
     def supported_languages(self):
@@ -73,10 +75,14 @@ class Router(conversation.ConversationEntity):
             history = []
         if mode == "dispatch" and self.options.get("autonomous"):
             system = system.replace(DEVICE_DISPATCH, autonomous.CONTEXT)
+        if mode == "dispatch" and self.options.get("open_meteo"):
+            system = system.replace(WEATHER_DISPATCH, meteo.DISPATCH)
         if mode == "autonomous":
             system = autonomous.PLAN
         if mode == "forecast":
-            system = STYLE + FORECAST
+            system = STYLE + (
+                meteo.FORECAST if self.options.get("open_meteo") else FORECAST
+            )
         if mode == "search":
             system = (
                 STYLE
@@ -276,9 +282,12 @@ class Router(conversation.ConversationEntity):
                 if model_first and kind in ("weather", "search"):
                     if kind == "weather":
                         stage = "weather_read"
-                        result = await forecast(
-                            self, u, decision.get("city", ""), self.local_now()
-                        )
+                        if self.options.get("open_meteo"):
+                            result = await meteo.weather(self, u, decision, history)
+                        else:
+                            result = await forecast(
+                                self, u, decision.get("city", ""), self.local_now()
+                            )
                         if isinstance(result, str):
                             answer = result
                         else:
@@ -292,6 +301,8 @@ class Router(conversation.ConversationEntity):
                             if not answer:
                                 _LOGGER.warning("Assist forecast empty response")
                                 answer = daily_summary(result)
+                            if result.get("city") and result["city"] not in answer:
+                                answer = result["city"] + "，" + answer
                     elif search_allowed(u.text, self.options, decision.get("query")):
                         stage = "search"
                         answer = await self.model(
@@ -745,7 +756,7 @@ class Router(conversation.ConversationEntity):
         ) as exc:
             _LOGGER.warning("Assist stage=%s error=%s", stage, type(exc).__name__)
             if stage == "forecast" and weather_data:
-                answer = daily_summary(weather_data)
+                answer = weather_data.get("city", "") + daily_summary(weather_data)
                 self.remember(key, history=record(answer))
                 return reply(answer, continuous)
             if stage in ("dispatch", "weather_read"):

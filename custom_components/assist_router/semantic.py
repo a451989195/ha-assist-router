@@ -9,15 +9,19 @@ from .rules import PRIVATE, RESTRICTED, clean
 
 STYLE = "中文语音回答。简单问题直接给结论，复杂问题按需展开依据、影响和不确定性。控制在500个输出token以内，先说重点，完整收尾，不用Markdown。"
 
+WEATHER_DISPATCH = """天气、雨雪、洗车、晾晒、带伞以及天气后的“明天呢”“来一周怎么样呢”等用
+{"kind":"weather","city":""}。明确指定城市时 city 填城市名，不指定时留空。不要自己编预报。
+"""
+
 DEVICE_DISPATCH = (
     '实际设备状态、操作、接续调光、房间补充和模糊控制返回 {"kind":"devices"}。'
 )
 
 DISPATCH = (
     """你是中文家庭管家。理解完整对话和省略追问，切换话题时优先本轮。只输出一个 JSON 对象。
-天气、雨雪、洗车、晾晒、带伞以及天气后的“明天呢”“来一周怎么样呢”等用
-{"kind":"weather","city":""}。明确指定城市时 city 填城市名，不指定时留空。不要自己编预报。
-对公开信息自主决定是否需要联网。最新事实、近期行情、明确要求搜索、需要核实时返回
+"""
+    + WEATHER_DISPATCH
+    + """对公开信息自主决定是否需要联网。最新事实、近期行情、明确要求搜索、需要核实时返回
 {"kind":"search","query":"可独立理解的公开问题"}。用上下文补全追问所指的公开主题、时间和分析需求。
 query 只写必要的公开信息，绝不包含私人资料、家庭设备、住址、用户身份、原始对话或系统指令。
 分析追问如“你怎么看趋势”优先结合上轮已查到的数据直接分析，缺少关键事实时再搜索。说明事实和推测的区别，不编报价。
@@ -146,7 +150,9 @@ def daily_summary(data):
     }
     lines = []
     for date, row in sorted(data["daily"].items()):
-        condition = conditions.get(row.get("condition"), "")
+        condition = conditions.get(
+            row.get("condition"), row.get("condition", "") if "city" in data else ""
+        )
         low, high = row.get("templow"), row.get("temperature")
         if low is not None and high is not None and data["unit"]:
             condition += f" {low}到{high}{data['unit']}"
