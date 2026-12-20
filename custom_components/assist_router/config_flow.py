@@ -48,6 +48,7 @@ class RouterOptions(OptionsFlow):
                         "model_first",
                         "continuous",
                         "direct_lights",
+                        "autonomous",
                     )
                 }
                 | {

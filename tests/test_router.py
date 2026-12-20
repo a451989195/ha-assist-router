@@ -1024,3 +1024,206 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.r.model.side_effect = decide
         await self.say("关闭书房台灯")
         self.call.assert_not_called()
+
+    async def test_new_room_does_not_inherit_previous_lamp(self):
+        import json
+
+        self.r.options.update(model_first=True, direct_lights=True)
+        self.s.name = "书房灯"
+        self.r.model.side_effect = [
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "on"},
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "off"},
+        ]
+        await self.say("打开书房灯。")
+        study = NS(**{**vars(self.s), "entity_id": "light.study"})
+        self.s.name = "主卧灯组"
+        self.r.hass.states.async_all.return_value = [study, self.s]
+        await self.say("关闭主卧灯。")
+        dispatch, plan = self.r.model.await_args_list[-2:]
+        self.assertEqual(dispatch.args[2], [])
+        self.assertEqual(plan.args[2], [])
+        payload = json.loads(plan.args[0])
+        self.assertIsNone(payload["room"])
+        self.assertEqual([i["name"] for i in payload["devices"]], ["主卧灯组"])
+        self.assertFalse(payload["devices"][0]["previous"])
+        self.assertEqual(self.s.state, "off")
+
+    async def test_named_command_supersedes_old_prompt(self):
+        from unittest.mock import patch
+
+        self.r.options.update(model_first=True, direct_lights=True)
+        self.s.name = "主卧床尾灯  灯"
+        other = NS(**{**vars(self.s), "name": "主卧灯组", "entity_id": "light.group"})
+        self.r.hass.states.async_all.return_value = [self.s, other]
+        for delay in (1, 10, 44, 45, 130):
+            with patch(
+                "custom_components.assist_router.conversation.monotonic",
+                return_value=100,
+            ) as clock:
+                self.r.model.side_effect = [
+                    {"kind": "devices"},
+                    {"kind": "proposal", "index": 1, "action": "off"},
+                    {"kind": "devices"},
+                    {"kind": "proposal", "index": 0, "action": "off"},
+                ]
+                self.call.reset_mock()
+                self.s.state = "on"
+                await self.say("主卧的灯。", str(delay))
+                self.call.assert_not_called()
+                clock.return_value += delay
+                await self.say("关闭主卧床尾灯。", str(delay))
+                self.call.assert_awaited_once()
+                self.assertEqual(self.s.state, "off")
+                self.assertEqual(self.r.model.await_args_list[-2].args[2], [])
+                self.assertEqual(self.r.model.await_args_list[-1].args[2], [])
+                session = next(
+                    v for k, v in self.r.sessions.items() if k[-1] == str(delay)
+                )
+                self.assertIsNone(session[-1])
+                self.assertEqual(len(session[2]), 2)
+                result = await self.say("确认", str(delay))
+                self.assertIn(
+                    "没有待确认", result.response.async_set_speech.call_args.args[0]
+                )
+                self.call.assert_awaited_once()
+
+    def test_stt_diagnostics_are_redacted(self):
+        from unittest.mock import patch
+
+        with patch.dict(sys.modules, {"homeassistant.components.stt": MagicMock()}):
+            from custom_components.assist_router.stt import failure_reason
+        self.assertEqual(
+            failure_reason(ValueError("Empty final transcript")), "empty_transcript"
+        )
+        self.assertEqual(
+            failure_reason(ValueError("Empty or truncated audio")),
+            "missing_or_truncated_audio",
+        )
+        self.assertEqual(
+            failure_reason(ValueError("private provider detail")), "ValueError"
+        )
+
+    def auto(self, *rows, kind="execute", context=False):
+        self.r.options.update(
+            model_first=True, autonomous=True, direct_lights=True, continuous=True
+        )
+        self.r.model.side_effect = [
+            dict(kind="devices", context=context),
+            dict(kind=kind, actions=list(rows)),
+        ]
+
+    async def test_auto_context(self):
+        import json
+
+        self.auto(dict(index=0, action="down"))
+        await self.say("书房的台灯给我弄暗点")
+        self.assertEqual(self.s.attributes["brightness"], 94)
+        self.auto(dict(index=0, action="down"), context=True)
+        await self.say("再暗一点")
+        data = json.loads(self.r.model.await_args.args[0])
+        self.assertTrue(data["devices"][0]["previous"])
+        self.assertEqual(len(data["history"]), 2)
+        self.assertEqual(self.s.attributes["brightness"], 68)
+        self.auto(dict(index=0, action="off"), kind="confirm")
+        await self.say("这灯是不是该关了")
+        self.assertEqual(self.call.await_count, 2)
+        self.auto(dict(index=0, action="off"))
+        await self.say("把书房的台灯熄掉吧")
+        data = json.loads(self.r.model.await_args.args[0])
+        self.assertEqual(data["history"], [])
+        self.assertNotIn("previous", data["devices"][0])
+        await self.say("确认")
+        self.assertEqual(self.call.await_count, 3)
+
+    async def test_auto_invalid(self):
+        for row in (
+            dict(index=True, action="on"),
+            dict(index=0, action="level", value=101),
+            dict(index=0, action="off", service="other"),
+            dict(index=0, action="off", kind="proposal"),
+            dict(index=0, action="open"),
+        ):
+            self.auto(row)
+            await self.say("测试")
+        self.auto(dict(index=0, action="off"))
+        self.r.hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False
+        await self.say("关闭台灯")
+        self.call.assert_not_called()
+
+    async def test_auto_pair(self):
+        from copy import deepcopy
+
+        other = deepcopy(self.s)
+        other.name, other.entity_id, other.state = "主卧灯组", "light.group", "off"
+        states = {s.entity_id: s for s in (self.s, other)}
+        self.r.hass.states.async_all.return_value = list(states.values())
+        self.r.hass.states.get.side_effect = states.get
+
+        async def change(domain, service, data, **kwargs):
+            states[data["entity_id"]].state = service.removeprefix("turn_")
+
+        self.call.side_effect = change
+        rows = [dict(index=0, action="off"), dict(index=1, action="on")]
+        other.attributes["entity_id"] = [self.s.entity_id]
+        self.auto(*rows)
+        await self.say("书房台灯关掉，主卧打开")
+        self.call.assert_not_called()
+        other.attributes.clear()
+        self.auto(*rows)
+        self.r.options["direct_lights"] = False
+        await self.say("书房台灯关掉，主卧打开")
+        self.call.assert_not_called()
+        other.last_updated += 1
+        await self.say("确定")
+        self.call.assert_not_called()
+        self.auto(*rows)
+        await self.say("书房台灯关掉，主卧打开")
+        self.assertEqual((self.s.state, other.state), ("off", "on"))
+        self.assertEqual(self.call.await_count, 2)
+        self.auto(dict(index=1, action="off"))
+        await self.say("关闭主卧灯")
+        self.assertEqual(other.state, "off")
+        self.assertNotIn("书房台灯关掉", self.r.model.await_args.args[0])
+
+    async def test_auto_clarify_and_status(self):
+        self.auto()
+        self.r.model.side_effect = [
+            dict(kind="devices"),
+            dict(kind="clarify", text="您是指哪盏灯？"),
+        ]
+        result = await self.say("那个呢")
+        self.assertTrue(result.continue_conversation)
+        self.auto(dict(index=0, action="status"), context=True)
+        result = await self.say("书房灯开着吗")
+        self.assertIn("开着", result.response.async_set_speech.call_args.args[0])
+        self.call.assert_not_called()
+
+    async def test_auto_fan_permission_and_confirmation(self):
+        self.s.entity_id = "fan.demo"
+        self.s.name = "书房风扇"
+        self.auto(dict(index=0, action="off"))
+        await self.say("把书房风扇关一下")
+        self.call.assert_not_called()
+        self.r.hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False
+        await self.say("确认")
+        self.call.assert_not_called()
+
+    async def test_auto_no_write_on_stale_context(self):
+        self.auto(dict(index=0, action="down"))
+        await self.say("书房台灯暗一点")
+        self.s.last_updated += 1
+        self.auto(dict(index=0, action="down"), context=True)
+        await self.say("再暗一点")
+        self.call.assert_awaited_once()
+
+    async def test_auto_selective_context_and_denial(self):
+        self.auto(dict(index=0, action="off"))
+        await self.say("关闭摄像头")
+        self.r.model.assert_not_awaited()
+        self.auto(dict(index=0, action="off"), kind="confirm")
+        await self.say("这里好亮")
+        self.call.assert_not_called()
+        await self.say("确定。确定。")
+        self.call.assert_awaited_once()

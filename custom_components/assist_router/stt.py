@@ -10,6 +10,18 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 _LOGGER = logging.getLogger(__name__)
 
 
+def failure_reason(error):
+    # Only emit known adapter failures. Provider errors may contain private data.
+    return {
+        "Invalid WAV header": "invalid_wav",
+        "Empty or truncated audio": "missing_or_truncated_audio",
+        "ASR closed without final frame": "closed_before_final",
+        "Premature ASR final frame": "early_final",
+        "Empty final transcript": "empty_transcript",
+        "Invalid ASR response": "invalid_response",
+    }.get(str(error), type(error).__name__)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     if not entry.options.get("streaming", False):
         return
@@ -47,7 +59,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 TimeoutError,
                 OSError,
             ) as err:
-                _LOGGER.warning("Live recognition failed (%s)", type(err).__name__)
+                _LOGGER.warning("Live recognition failed (%s)", failure_reason(err))
                 return SpeechResult("", SpeechResultState.ERROR)
             return SpeechResult(text, SpeechResultState.SUCCESS)
 
