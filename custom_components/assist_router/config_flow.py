@@ -47,6 +47,7 @@ class RouterOptions(OptionsFlow):
                         "streaming",
                         "model_first",
                         "continuous",
+                        "direct_lights",
                     )
                 }
                 | {

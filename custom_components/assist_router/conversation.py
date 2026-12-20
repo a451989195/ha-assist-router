@@ -19,7 +19,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from . import provider
 from .semantic import DISPATCH, FORECAST, STYLE, daily_summary, forecast, search_allowed
-from .rules import PRIVATE, RESTRICTED, ROOM, clean, names, route
+from .rules import PRIVATE, RESTRICTED, ROOM, clean, names, route, clear_light_request
 from .proposals import CHAT, PLAN, catalog, conflict, question, validate
 
 
@@ -131,7 +131,7 @@ class Router(conversation.ConversationEntity):
         key = (u.context.user_id, u.device_id, u.satellite_id, cid)
         now = monotonic()
         self.sessions = {k: v for k, v in self.sessions.items() if v[0] > now}
-        _, last, history, room, clarifying, pending = self.sessions.pop(
+        deadline, last, history, room, clarifying, pending = self.sessions.pop(
             key, (0, None, [], None, False, None)
         )
 
@@ -221,8 +221,12 @@ class Router(conversation.ConversationEntity):
                 )[-2 * turns :]
 
             confirmed = None
+            direct = False
             restore = False
-            if clean(u.text) in ("确认", "是的", "可以", "好的", "好", "确定"):
+            # A single ASR result can repeat the same confirmation twice.
+            if re.fullmatch(
+                r"好|(确认|是的|可以|好的|确定)(?:[。！!，,.]*\1)?", clean(u.text)
+            ):
                 if not pending or pending[0] <= now:
                     return reply("没有待确认的操作。")
                 _, confirmed, action = pending
@@ -421,11 +425,34 @@ class Router(conversation.ConversationEntity):
                         answer = item.label + word
                         self.remember(key, history=record(answer))
                         return reply(answer, continuous)
-                    prompt = question(item, op)
-                    self.remember(
-                        key, last, record(prompt), room, (monotonic() + 45, item, op)
-                    )
-                    return reply(prompt, True)
+                    if (
+                        model_first
+                        and self.options.get("direct_lights")
+                        and not pending
+                        and not clarifying
+                        and item.info["domain"] == "light"
+                    ):
+                        previous = (
+                            last[0]
+                            if last
+                            and last[2] == item.updated
+                            and now - (deadline - MODEL_IDLE_SECONDS) <= 45
+                            else None
+                        )
+                        direct = clear_light_request(
+                            u.text, lights, items, previous
+                        ) == (op, item.eid)
+                    if not direct:
+                        prompt = question(item, op)
+                        self.remember(
+                            key,
+                            last,
+                            record(prompt),
+                            room,
+                            (monotonic() + 45, item, op),
+                        )
+                        return reply(prompt, True)
+                    confirmed, action, target = item, op, item.eid
 
             targets = [eid for _, eid in target] if action == "pair" else [target]
             if any(eid not in lights for eid in targets) or not u.context.user_id:
@@ -551,7 +578,10 @@ class Router(conversation.ConversationEntity):
                         room=area[0] if area else None,
                         history=record(answer) if model_first else None,
                     )
-                    return reply(answer, continuous)
+                    return reply(
+                        answer.removeprefix(lights[target]) if direct else answer,
+                        continuous,
+                    )
                 await asyncio.sleep(0.2)
             return reply("已发出指令，尚未确认设备状态。")
         except (

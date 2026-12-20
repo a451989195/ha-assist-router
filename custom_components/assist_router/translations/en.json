@@ -23,7 +23,8 @@
           "streaming": "Add a streaming STT engine using the existing single Doubao Speech 1.3.0 entry (charges may apply)",
           "model_first": "Model-first conversations (charges may apply, confirm device writes)",
           "home_city": "City for local forecasts (optional)",
-          "continuous": "Continuous voice in model-first mode (request listening after replies, say 结束对话 to stop)"
+          "continuous": "Continuous voice in model-first mode (request listening after replies, say 结束对话 to stop)",
+          "direct_lights": "Skip confirmation for clear single-light or light-group power and brightness commands in model-first mode"
         }
       }
     }

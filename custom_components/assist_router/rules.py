@@ -152,3 +152,52 @@ def route(text, lights, previous=None, room=None, auto_search=False):
             return "local", text
         return "ask", None
     return "chat", text
+
+
+def clear_light_request(text, lights, items, previous=None):
+    """Independently match an explicit, single-light request to a unique name."""
+    s = clean(text)
+    if re.search(
+        r"不要|别|不|否|如果|假如|还是|或者|然后|除了|全屋|所有|全部|[?？]", s
+    ):
+        return None
+    # Include exposed names even if unavailable, so a duplicate cannot silently win.
+    labels = {eid: {name} for eid, name in lights.items()}
+    for item in items:
+        if item.eid in labels:
+            labels[item.eid].add(names(item.label))
+    candidates = {}
+    for eid, variants in labels.items():
+        for label in variants:
+            for value in (
+                label,
+                label.removesuffix("组") if label.endswith("灯组") else label,
+            ):
+                if (
+                    value
+                    not in (
+                        "灯",
+                        "灯组",
+                        "主灯",
+                        "那个灯",
+                        "这个灯",
+                        "那盏灯",
+                        "这盏灯",
+                    )
+                    and len(value) >= 2
+                ):
+                    candidates.setdefault(value, set()).add(eid)
+    # route() is only a cross-check. A model proposal still has to agree.
+    op, label = route(s, {name: name for name in candidates})
+    if (
+        label is None
+        and previous
+        and re.fullmatch(r"再(?:调)?[亮暗]一?点儿?[吧啊呀]?", s)
+    ):
+        return ("up" if "亮" in s else "down"), previous
+    if op not in ("on", "off", "up", "down") and type(op) is not int:
+        return None
+    matches = candidates.get(label, set())
+    if len(matches) == 1:
+        return op, next(iter(matches))
+    return None

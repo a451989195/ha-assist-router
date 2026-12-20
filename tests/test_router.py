@@ -888,3 +888,139 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.say("我的验证码")).continue_conversation)
         self.r.model.side_effect = TimeoutError()
         self.assertFalse((await self.say("你好")).continue_conversation)
+
+    async def test_repeated_confirmation_once(self):
+        self.r.options.update(model_first=True, continuous=True)
+        for phrase in ("确定。确定。", "确认，确认。", "是的是的"):
+            self.r.model.side_effect = [
+                {"kind": "devices"},
+                {"kind": "proposal", "index": 0, "action": "off"},
+            ]
+            self.s.state = "on"
+            self.call.reset_mock()
+            await self.say("关闭书房台灯。")
+            result = await self.say(phrase)
+            self.assertTrue(result.continue_conversation)
+            self.assertEqual(self.s.state, "off")
+            await self.say(phrase)
+            self.call.assert_awaited_once()
+
+    async def test_repeated_confirmation_guards(self):
+        self.r.options.update(model_first=True, continuous=True)
+        for change in ("other", "expired", "changed", "cancel", "mixed"):
+            self.r.model.side_effect = [
+                {"kind": "devices"},
+                {"kind": "proposal", "index": 0, "action": "off"},
+                {"kind": "answer", "text": "请再说明一下。"},
+            ]
+            await self.say("关闭书房台灯。")
+            if change == "expired":
+                key = next(iter(self.r.sessions))
+                entry = self.r.sessions[key]
+                self.r.sessions[key] = (*entry[:-1], (0, *entry[-1][1:]))
+            elif change == "changed":
+                self.s.last_updated += 1
+            elif change == "cancel":
+                await self.say("取消")
+            await self.say(
+                "确定。取消。" if change == "mixed" else "确定。确定。",
+                "other" if change == "other" else "abc",
+            )
+            self.call.assert_not_called()
+            self.r.sessions.clear()
+
+    async def test_direct_lights(self):
+        self.r.options.update(model_first=True, continuous=True, direct_lights=True)
+        for name, phrase, op in [
+            ("书房灯", "关闭书房灯。", "off"),
+            ("客厅主灯  灯", "帮我打开客厅的主灯", "on"),
+            ("主卧灯组", "把主卧灯调到50%", 50),
+            ("主卧灯组", "再亮一点", "up"),
+            ("餐边柜灯组", "请把餐边柜灯组关掉", "off"),
+        ]:
+            self.s.name = name
+            decision = {"kind": "proposal", "index": 0, "action": op}
+            if type(op) is int:
+                decision.update(action="level", value=op)
+            self.r.model.side_effect = [{"kind": "devices"}, decision]
+            self.call.reset_mock()
+            result = await self.say(phrase)
+            self.call.assert_awaited_once()
+            self.assertTrue(result.continue_conversation)
+            if op in ("on", "off"):
+                self.assertEqual(self.s.state, op)
+                self.assertEqual(
+                    result.response.async_set_speech.call_args.args[0],
+                    "已打开" if op == "on" else "已关闭",
+                )
+            else:
+                self.assertEqual(
+                    self.s.attributes["brightness"], 127 if op == 50 else 153
+                )
+            if op == "off":
+                await self.say("确认")
+                self.call.assert_awaited_once()
+        conversation.async_converse.assert_not_called()
+
+    async def test_direct_lights_require_agreement(self):
+        self.r.options.update(model_first=True, direct_lights=True)
+        for phrase in (
+            "不要关闭书房台灯",
+            "如果关闭书房台灯",
+            "关闭书房台灯吗？",
+            "关闭书房台灯，算了",
+            "关闭那盏灯",
+            "关掉全屋灯",
+            "打开书房台灯",
+            "关闭书房台灯和顶灯",
+            "关闭叔房台灯",
+            "你能关闭书房台灯吗",
+        ):
+            self.r.model.side_effect = [
+                {"kind": "devices"},
+                {"kind": "proposal", "index": 0, "action": "off"},
+            ]
+            await self.say(phrase, phrase)
+            self.call.assert_not_called()
+        self.s.name = "主卧灯组"
+        self.r.hass.states.async_all.return_value = [
+            self.s,
+            NS(**{**vars(self.s), "name": "主卧灯", "entity_id": "light.other"}),
+        ]
+        self.r.model.side_effect = [
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "off"},
+        ]
+        await self.say("关闭主卧灯")
+        self.call.assert_not_called()
+
+    async def test_direct_light_context_guard(self):
+        from unittest.mock import patch
+
+        self.r.options.update(model_first=True, direct_lights=True)
+        self.r.model.side_effect = [
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "up"},
+        ] * 4
+        with patch(
+            "custom_components.assist_router.conversation.monotonic", return_value=100
+        ) as clock:
+            await self.say("书房台灯调亮一点")
+            await self.say("再亮一点", "other")
+            clock.return_value = 146
+            await self.say("再亮一点")
+            await self.say("再亮一点")
+            self.call.assert_awaited_once()
+
+    async def test_direct_light_state_change(self):
+        self.r.options.update(model_first=True, direct_lights=True)
+
+        async def decide(text, mode, history):
+            if mode == "dispatch":
+                return {"kind": "devices"}
+            self.s.last_updated += 1
+            return {"kind": "proposal", "index": 0, "action": "off"}
+
+        self.r.model.side_effect = decide
+        await self.say("关闭书房台灯")
+        self.call.assert_not_called()
