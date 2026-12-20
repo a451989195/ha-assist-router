@@ -20,7 +20,9 @@
         "data": {
           "search": "Allow web search on explicit request (联网查)",
           "auto_search": "Auto-search selected public queries when search is enabled (charges may apply)",
-          "streaming": "Add a streaming STT engine using the existing single Doubao Speech 1.3.0 entry (charges may apply)"
+          "streaming": "Add a streaming STT engine using the existing single Doubao Speech 1.3.0 entry (charges may apply)",
+          "model_first": "Model-first conversations (charges may apply, confirm device writes)",
+          "home_city": "City for local forecasts (optional)"
         }
       }
     }

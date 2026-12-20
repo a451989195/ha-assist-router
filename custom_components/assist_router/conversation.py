@@ -1,6 +1,8 @@
 """Chinese conversation agent. No device APIs are available to the model."""
 
 import asyncio
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import json
 import re
 from time import monotonic
@@ -15,7 +17,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.exceptions import HomeAssistantError
 
 from . import provider
-from .rules import ROOM, clean, names, route
+from .semantic import DISPATCH, FORECAST, forecast, search_allowed
+from .rules import PRIVATE, RESTRICTED, ROOM, clean, names, route
 from .proposals import CHAT, PLAN, catalog, conflict, question, validate
 
 
@@ -44,8 +47,18 @@ class Router(conversation.ConversationEntity):
         )
         if mode in ("chat", "plan"):
             system = CHAT if mode == "chat" else PLAN
+        if mode == "dispatch":
+            system = (
+                DISPATCH
+                + "当前本地时间："
+                + self.local_now().strftime("%Y-%m-%d %H:%M %A")
+            )
+        if mode == "forecast":
+            system = FORECAST
         if mode == "search":
             system += "请实际联网搜索，简短说明来源。"
+            if self.options.get("model_first"):
+                system += f"当前本地日期{self.local_now().date()}。行情必须说清交易品种、报价日期、币种和单位，休市时注明最近交易日，无法核实就明确说明，禁止猜测。"
         body = dict(
             model="deepseek-flash",
             thinking={"type": "disabled"},
@@ -56,7 +69,7 @@ class Router(conversation.ConversationEntity):
             ],
             max_tokens=500,
         )
-        if mode in ("chat", "plan"):
+        if mode in ("chat", "plan", "dispatch"):
             body["response_format"] = {"type": "json_object"}
         if mode == "search":
             body["tools"] = [{"type": "deepseek_web_search"}]
@@ -75,12 +88,15 @@ class Router(conversation.ConversationEntity):
         ).get("tool_search"):
             return "本次未确认搜索成功，请换个具体问题。"
         answer = data["choices"][0]["message"]["content"]
-        if mode in ("chat", "plan"):
+        if mode in ("chat", "plan", "dispatch"):
             if not isinstance(answer, str):
                 return None
             decision = json.loads(answer)
             return decision if isinstance(decision, dict) else None
         return answer.strip() if answer and "DSML" not in answer else None
+
+    def local_now(self):
+        return datetime.now(ZoneInfo(self.hass.config.time_zone))
 
     def remember(
         self, key, last=None, history=None, room=None, pending=None, clarifying=False
@@ -116,14 +132,20 @@ class Router(conversation.ConversationEntity):
             for s in self.hass.states.async_all("light")
             if async_should_expose(self.hass, "conversation", s.entity_id)
         }
-        action, target = route(
-            u.text,
-            lights,
-            last[0] if last and not pending else None,
-            room,
-            self.options.get("search", False)
-            and self.options.get("auto_search", False),
-        )
+        model_first = self.options.get("model_first", False)
+        if model_first:
+            if PRIVATE.search(clean(u.text)) or RESTRICTED.search(clean(u.text)):
+                return reply("该请求涉及受限设备或私人信息，未提交给模型。")
+            action, target = "chat", u.text
+        else:
+            action, target = route(
+                u.text,
+                lights,
+                last[0] if last and not pending else None,
+                room,
+                self.options.get("search", False)
+                and self.options.get("auto_search", False),
+            )
         if clarifying and action == "room":
             action = "ask"
         if action == "room":
@@ -172,15 +194,44 @@ class Router(conversation.ConversationEntity):
                 )[-20:]
 
             confirmed = None
+            restore = False
             if clean(u.text) in ("确认", "是的", "可以", "好的", "好", "确定"):
                 if not pending or pending[0] <= now:
                     return reply("没有待确认的操作。")
                 _, confirmed, action = pending
                 target = confirmed.eid
             elif action == "chat":
-                decision = await self.model(u.text, "chat", history.copy())
+                decision = await self.model(
+                    u.text, "dispatch" if model_first else "chat", history.copy()
+                )
                 if not isinstance(decision, dict):
                     return reply("暂时没有取得有效回答。")
+                kind = decision.get("kind")
+                if model_first and kind in ("weather", "search"):
+                    if kind == "weather":
+                        answer = await forecast(
+                            self,
+                            u,
+                            decision.get("city", ""),
+                            history.copy(),
+                            self.local_now(),
+                        )
+                    elif search_allowed(u.text, self.options):
+                        answer = await self.model(u.text, "search", [])
+                    else:
+                        answer = (
+                            "这次没有联网。查询公开实时信息请明确说联网查。"
+                            if self.options.get("search")
+                            else "联网搜索未启用。"
+                        )
+                    answer = answer or "暂时无法取得可靠结果。"
+                    self.remember(key, history=record(answer))
+                    return reply(answer)
+                restore = (
+                    model_first
+                    and kind == "restore"
+                    and type(decision.get("initial")) is bool
+                )
                 answer = decision.get("text")
                 if (
                     decision.get("kind") == "answer"
@@ -190,7 +241,7 @@ class Router(conversation.ConversationEntity):
                 ):
                     self.remember(key, history=record(answer))
                     return reply(answer)
-                if decision != {"kind": "devices"}:
+                if not restore and decision != {"kind": "devices"}:
                     return reply("请换个说法，未操作设备。")
                 action = "ask"
             if action in ("ask", "chat") or confirmed:
@@ -207,10 +258,40 @@ class Router(conversation.ConversationEntity):
                     ):
                         return reply("设备或权限已变化，未操作。")
                     if not target.startswith("light."):
-                        return reply(
-                            await self.execute_simple(confirmed, action, u.context)
-                        )
+                        answer = await self.execute_simple(confirmed, action, u.context)
+                        if model_first:
+                            self.remember(key, history=record(answer))
+                        return reply(answer)
                 else:
+                    if restore:
+                        item = next(
+                            (
+                                i
+                                for i in items
+                                if last and i.eid == last[0] and i.updated == last[2]
+                            ),
+                            None,
+                        )
+                        if not item or "on" not in item.info["actions"]:
+                            return reply("没有可安全恢复的灯光记录。")
+                        op = "initial" if decision["initial"] else "restore"
+                        state, level = last[3] if decision["initial"] else last[1]
+                        desired = (
+                            "关闭"
+                            if state == "off"
+                            else "打开"
+                            if level is None
+                            else f"亮度百分之{round(level / 2.55)}"
+                        )
+                        prompt = f"要把{item.label}恢复到{desired}吗？请在45秒内说确认或取消。"
+                        self.remember(
+                            key,
+                            last,
+                            record(prompt),
+                            room,
+                            (monotonic() + 45, item, op),
+                        )
+                        return reply(prompt, True)
                     if not items:
                         return reply("没有可用的授权设备，未操作。")
 
@@ -410,21 +491,20 @@ class Router(conversation.ConversationEntity):
                 ):
                     initial = last[3] if last and last[0] == target else original
                     area = re.match(ROOM, lights[target])
+                    answer = lights[target] + (
+                        "已关闭"
+                        if action == "off"
+                        else "已打开"
+                        if level is None
+                        else f"亮度已调到百分之{round(level / 2.55)}"
+                    )
                     self.remember(
                         key,
                         last=(target, original, after.last_updated, initial),
                         room=area[0] if area else None,
+                        history=record(answer) if model_first else None,
                     )
-                    return reply(
-                        lights[target]
-                        + (
-                            "已关闭"
-                            if action == "off"
-                            else "已打开"
-                            if level is None
-                            else f"亮度已调到百分之{round(level / 2.55)}"
-                        )
-                    )
+                    return reply(answer)
                 await asyncio.sleep(0.2)
             return reply("已发出指令，尚未确认设备状态。")
         except (

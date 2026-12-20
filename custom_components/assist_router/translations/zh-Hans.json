@@ -20,7 +20,9 @@
         "data": {
           "search": "允许以「联网查」开头时使用付费搜索",
           "auto_search": "搜索开启时，自动搜索部分公开时效问题（可能计费）",
-          "streaming": "添加独立流式识别（复用唯一的 Doubao Speech 1.3.0 配置，可能计费）"
+          "streaming": "添加独立流式识别（复用唯一的 Doubao Speech 1.3.0 配置，可能计费）",
+          "model_first": "由 DeepSeek 理解每轮请求（可能计费，设备写入需确认）",
+          "home_city": "家庭预报对应的城市（可选）"
         }
       }
     }

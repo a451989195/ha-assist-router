@@ -545,3 +545,164 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             await self.say(text)
             await self.say("确认")
         self.call.assert_not_called()
+
+    async def test_model_first_forecast(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        self.r.options.update(model_first=True, home_city="杭州")
+        self.r.local_now = lambda: datetime(2026, 12, 20, tzinfo=timezone.utc)
+        state = NS(
+            entity_id="weather.test",
+            state="sunny",
+            attributes={"temperature": 5, "secret": "private"},
+        )
+        self.r.hass.states.async_all.side_effect = lambda domain: (
+            [state] if domain == "weather" else [self.s]
+        )
+        self.call.side_effect = None
+        self.call.return_value = {
+            "weather.test": {
+                "forecast": [
+                    dict(
+                        datetime=f"2026-12-{d}T10:00:00+00:00",
+                        condition="cloudy",
+                        latitude=90,
+                    )
+                    for d in range(20, 26)
+                ]
+            }
+        }
+        dt = NS(parse_datetime=datetime.fromisoformat, as_local=lambda t: t)
+        answers = ["今天晴", "明天多云", "目前有6天预报", "目前有6天预报"]
+        self.r.model.side_effect = [
+            v for a in answers for v in ({"kind": "weather", "city": ""}, a)
+        ]
+        with patch.dict(sys.modules, {"homeassistant.util": NS(dt=dt)}):
+            for i, q in enumerate(
+                ["今天天气怎么样？", "明天呢？", "来一周怎么样呢？", "未来一周的天气。"]
+            ):
+                await self.say(q)
+                dispatch, forecast = self.r.model.await_args_list[-2:]
+                self.assertEqual(dispatch.args[1], "dispatch")
+                self.assertEqual(len(dispatch.args[2]), i * 2)
+                self.assertEqual(forecast.args[1], "forecast")
+                self.assertIn('"available_days": 6', forecast.args[0])
+                for field in ("weather.test", "latitude", "private"):
+                    self.assertNotIn(field, forecast.args[0])
+            self.r.model.side_effect = [{"kind": "weather", "city": "上海"}]
+            await self.say("上海呢", "other")
+            self.assertEqual(self.r.model.call_args.args[2], [])
+        self.assertEqual(self.call.await_count, 4)
+        for c in self.call.await_args_list:
+            self.assertEqual(c.args[:2], ("weather", "get_forecasts"))
+        conversation.async_converse.assert_not_called()
+
+    async def test_model_first_search(self):
+        self.r.options.update(model_first=True, auto_search=True)
+        self.r.model.side_effect = [
+            {"kind": "search"},
+            "已搜索",
+            {"kind": "search"},
+            {"kind": "search"},
+        ]
+        q = "今天黄金的行情怎么样？"
+        await self.say(q)
+        self.r.model.assert_awaited_with(q, "search", [])
+        await self.say("不要联网查黄金行情")
+        await self.say("我家附近天气")
+        await self.say("我的验证码")
+        self.assertEqual(self.r.model.await_count, 4)
+        self.call.assert_not_called()
+
+    async def test_model_first_controls(self):
+        self.r.options["model_first"] = True
+        self.r.model.side_effect = [
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "down"},
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "down"},
+            {"kind": "restore", "initial": True},
+        ]
+        await self.say("书房台灯调暗一点")
+        self.call.assert_not_called()
+        await self.say("确认", "other")
+        self.call.assert_not_called()
+        await self.say("确认")
+        self.assertEqual(self.s.attributes["brightness"], 94)
+        await self.say("再暗一点")
+        await self.say("是的")
+        self.assertEqual(self.s.attributes["brightness"], 68)
+        await self.say("恢复最开始的亮度")
+        self.assertEqual(self.call.await_count, 2)
+        await self.say("确认")
+        self.assertEqual(self.s.attributes["brightness"], 120)
+        self.assertEqual(self.call.await_count, 3)
+        conversation.async_converse.assert_not_called()
+
+    async def test_model_first_fail_closed(self):
+        self.r.options["model_first"] = True
+        self.r.model.side_effect = [
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "off"},
+            {"kind": "execute", "service": "turn_on"},
+            TimeoutError(),
+        ]
+        await self.say("关闭书房台灯")
+        self.s.last_updated += 1
+        await self.say("确认")
+        await self.say("打开书房台灯")
+        await self.say("打开书房台灯")
+        await self.say("确认")
+        self.call.assert_not_called()
+        conversation.async_converse.assert_not_called()
+
+    async def test_model_first_api_contract(self):
+        from unittest.mock import patch
+        from custom_components.assist_router import conversation as module
+
+        self.r.options.update(source="fake", model_first=True, auto_search=True)
+        self.r.hass.config.time_zone = "Asia/Shanghai"
+        self.r.model = Router.model.__get__(self.r)
+        source = NS(entry_id="fake", data={"api_key": "fake"})
+        with (
+            patch.object(module, "provider", return_value=source),
+            patch.object(module, "async_get_clientsession") as client,
+        ):
+            request = client.return_value.post
+            res = request.return_value.__aenter__.return_value
+            res.status = 200
+            res.json = AsyncMock(
+                side_effect=[
+                    {"choices": [{"message": {"content": '{"kind":"search"}'}}]},
+                    {"choices": [{"message": {"content": "unverified"}}]},
+                ]
+            )
+            result = await self.say("今天黄金的行情怎么样？")
+            self.assertIn(
+                "未确认搜索", result.response.async_set_speech.call_args.args[0]
+            )
+            a, b = request.call_args_list
+            self.assertEqual(
+                a.kwargs["json"]["response_format"], {"type": "json_object"}
+            )
+            self.assertNotIn("tools", a.kwargs["json"])
+            self.assertIn("tools", b.kwargs["json"])
+            self.assertEqual(len(b.kwargs["json"]["messages"]), 2)
+        self.call.assert_not_called()
+
+    async def test_model_first_cancel_and_expiry(self):
+        self.r.options["model_first"] = True
+        self.r.model.side_effect = [
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "off"},
+        ] * 2
+        await self.say("关闭书房台灯")
+        await self.say("取消")
+        await self.say("确认")
+        await self.say("关闭书房台灯")
+        key = next(iter(self.r.sessions))
+        entry = self.r.sessions[key]
+        self.r.sessions[key] = (*entry[:-1], (0, *entry[-1][1:]))
+        await self.say("是的")
+        self.call.assert_not_called()
