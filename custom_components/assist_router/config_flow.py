@@ -41,7 +41,13 @@ class RouterOptions(OptionsFlow):
             data_schema=probatio.Schema(
                 {
                     probatio.Required(name, default=defaults.get(name, False)): bool
-                    for name in ("search", "auto_search", "streaming", "model_first")
+                    for name in (
+                        "search",
+                        "auto_search",
+                        "streaming",
+                        "model_first",
+                        "continuous",
+                    )
                 }
                 | {
                     probatio.Optional(

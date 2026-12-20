@@ -22,7 +22,8 @@
           "auto_search": "Allow automatic public searches, context-aware in model-first mode (charges may apply)",
           "streaming": "Add a streaming STT engine using the existing single Doubao Speech 1.3.0 entry (charges may apply)",
           "model_first": "Model-first conversations (charges may apply, confirm device writes)",
-          "home_city": "City for local forecasts (optional)"
+          "home_city": "City for local forecasts (optional)",
+          "continuous": "Continuous voice in model-first mode (request listening after replies, say 结束对话 to stop)"
         }
       }
     }

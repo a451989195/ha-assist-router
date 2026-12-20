@@ -550,7 +550,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         from datetime import datetime, timezone
         from unittest.mock import patch
 
-        self.r.options.update(model_first=True, home_city="杭州")
+        self.r.options.update(model_first=True, home_city="杭州", continuous=True)
         self.r.local_now = lambda: datetime(2026, 12, 20, tzinfo=timezone.utc)
         state = NS(
             entity_id="weather.test",
@@ -582,7 +582,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             for i, q in enumerate(
                 ["今天天气怎么样？", "明天呢？", "来一周怎么样呢？", "未来一周的天气。"]
             ):
-                await self.say(q)
+                self.assertTrue((await self.say(q)).continue_conversation)
                 dispatch, forecast = self.r.model.await_args_list[-2:]
                 self.assertEqual(dispatch.args[1], "dispatch")
                 self.assertEqual(len(dispatch.args[2]), i * 2)
@@ -837,3 +837,54 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             clock.return_value = 1899
             await self.say("下一段")
             self.assertEqual(self.r.model.call_args.args[2], [])
+
+    async def test_continuous_answers_and_stop(self):
+        self.r.options.update(model_first=True, continuous=True, auto_search=True)
+        self.r.model.side_effect = [
+            {"kind": "answer", "text": "普通回答"},
+            {"kind": "search", "query": "近期新闻"},
+            "搜索回答",
+            {"kind": "answer", "text": "新会话"},
+        ]
+        self.assertTrue((await self.say("你好")).continue_conversation)
+        self.assertTrue((await self.say("最近有什么新闻")).continue_conversation)
+        for phrase in (
+            "结束对话。",
+            "没事了",
+            "谢谢，再见！",
+            "停止聆听",
+            "拜拜",
+            "结束会话吧",
+            "  ",
+        ):
+            self.assertFalse((await self.say(phrase)).continue_conversation)
+            self.assertFalse(self.r.sessions)
+        self.assertEqual(self.r.model.await_count, 3)
+        await self.say("再见用英语怎么说？")
+        self.assertEqual(self.r.model.call_args.args[2], [])
+        self.call.assert_not_called()
+
+    async def test_continuous_device_and_cancel(self):
+        self.r.options.update(model_first=True, continuous=True)
+        self.r.model.side_effect = [
+            {"kind": "devices"},
+            {"kind": "proposal", "index": 0, "action": "off"},
+        ] * 3
+        self.assertTrue((await self.say("关闭书房台灯")).continue_conversation)
+        self.assertTrue((await self.say("是的。")).continue_conversation)
+        self.call.assert_awaited_once()
+        for phrase in ("没事了", "取消。"):
+            self.assertTrue((await self.say("关闭书房台灯")).continue_conversation)
+            self.assertFalse((await self.say(phrase)).continue_conversation)
+            self.assertFalse((await self.say("确认")).continue_conversation)
+        self.call.assert_awaited_once()
+
+    async def test_continuous_opt_in(self):
+        self.r.options["model_first"] = True
+        self.r.model.return_value = {"kind": "answer", "text": "你好"}
+        self.assertFalse((await self.say("你好")).continue_conversation)
+        self.r.options["continuous"] = True
+        self.assertTrue((await self.say("你好")).continue_conversation)
+        self.assertFalse((await self.say("我的验证码")).continue_conversation)
+        self.r.model.side_effect = TimeoutError()
+        self.assertFalse((await self.say("你好")).continue_conversation)

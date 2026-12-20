@@ -142,12 +142,21 @@ class Router(conversation.ConversationEntity):
                 response=response, conversation_id=cid, continue_conversation=follow
             )
 
+        model_first = self.options.get("model_first", False)
+        continuous = model_first and self.options.get("continuous", False)
+        if continuous:
+            phrase = clean(u.text).rstrip("？?")
+            if not phrase or re.fullmatch(
+                r"(?:(?:好[的了]?|谢谢|行)[，,。！!]*)?(?:结束对话|结束会话|停止聆听|停止对话|没事了|再见|拜拜|不用了|先这样)[吧啦了]?",
+                phrase,
+            ):
+                return reply("已结束对话。")
+
         lights = {
             s.entity_id: names(s.name)
             for s in self.hass.states.async_all("light")
             if async_should_expose(self.hass, "conversation", s.entity_id)
         }
-        model_first = self.options.get("model_first", False)
         if model_first:
             if PRIVATE.search(clean(u.text)) or RESTRICTED.search(clean(u.text)):
                 return reply("该请求涉及受限设备或私人信息，未提交给模型。")
@@ -259,9 +268,11 @@ class Router(conversation.ConversationEntity):
                         answer = "自动搜索未开启。需要联网时请说联网查。"
                     else:
                         answer = "本次没有联网。请仅提供需要查询的公开信息。"
-                    answer = answer or "暂时无法取得可靠结果。"
+                    if not answer:
+                        self.remember(key, history=history)
+                        return reply("暂时无法取得可靠结果。")
                     self.remember(key, history=record(answer))
-                    return reply(answer)
+                    return reply(answer, continuous)
                 restore = (
                     model_first
                     and kind == "restore"
@@ -275,7 +286,7 @@ class Router(conversation.ConversationEntity):
                     and "DSML" not in answer
                 ):
                     self.remember(key, history=record(answer))
-                    return reply(answer)
+                    return reply(answer, continuous)
                 if not restore and decision != {"kind": "devices"}:
                     return reply("请换个说法，未操作设备。")
                 action = "ask"
@@ -297,7 +308,7 @@ class Router(conversation.ConversationEntity):
                         answer = await self.execute_simple(confirmed, action, u.context)
                         if model_first:
                             self.remember(key, history=record(answer))
-                        return reply(answer)
+                        return reply(answer, continuous)
                 else:
                     if restore:
                         item = next(
@@ -409,7 +420,7 @@ class Router(conversation.ConversationEntity):
                         }.get(status, status)
                         answer = item.label + word
                         self.remember(key, history=record(answer))
-                        return reply(answer)
+                        return reply(answer, continuous)
                     prompt = question(item, op)
                     self.remember(
                         key, last, record(prompt), room, (monotonic() + 45, item, op)
@@ -474,7 +485,7 @@ class Router(conversation.ConversationEntity):
                     history=record(answer),
                     room=room if same else None,
                 )
-                return reply(answer)
+                return reply(answer, continuous)
             if confirmed and (
                 confirmed.updated != state.last_updated
                 or confirmed not in catalog(self.hass, user)
@@ -540,7 +551,7 @@ class Router(conversation.ConversationEntity):
                         room=area[0] if area else None,
                         history=record(answer) if model_first else None,
                     )
-                    return reply(answer)
+                    return reply(answer, continuous)
                 await asyncio.sleep(0.2)
             return reply("已发出指令，尚未确认设备状态。")
         except (
@@ -555,7 +566,7 @@ class Router(conversation.ConversationEntity):
             if stage == "forecast" and weather_data:
                 answer = daily_summary(weather_data)
                 self.remember(key, history=record(answer))
-                return reply(answer)
+                return reply(answer, continuous)
             if stage in ("dispatch", "weather_read"):
                 self.remember(key, history=history)
                 return reply(
