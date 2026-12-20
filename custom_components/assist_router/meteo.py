@@ -92,6 +92,7 @@ async def read(hass, city):
         timezone="auto",
         forecast_days=7,
         current="temperature_2m,weather_code,is_day",
+        hourly="temperature_2m,weather_code,is_day,precipitation_probability",
         daily="weather_code,temperature_2m_min,temperature_2m_max,precipitation_sum,precipitation_probability_max",
     )
     rows = data["daily"]
@@ -109,7 +110,34 @@ async def read(hass, city):
             precipitation_mm=rows["precipitation_sum"][i],
             precipitation_probability_pct=rows["precipitation_probability_max"][i],
         )
+    hourly = data.get("hourly", {})
+    hours = []
+    for stamp, temp, code, daylight, chance in zip(
+        *(
+            hourly.get(k, [])
+            for k in (
+                "time",
+                "temperature_2m",
+                "weather_code",
+                "is_day",
+                "precipitation_probability",
+            )
+        )
+    ):
+        if stamp > data["current"]["time"] and temp is not None:
+            hours.append(
+                dict(
+                    time=stamp,
+                    temperature=temp,
+                    condition=condition(code),
+                    is_day=daylight,
+                    probability=chance,
+                )
+            )
+        if len(hours) == 24:
+            break
     return dict(
+        hourly=hours,
         city=city,
         is_day=data["current"].get("is_day", 1),
         timezone=data.get("timezone", "UTC"),
@@ -224,7 +252,9 @@ async def weather(router, u, decision, history):
         data = await cached(router, city)
         if data:
             return single_day(data, decision.get("day")) or dict(
-                data, question=u.text, topic=query
+                {k: v for k, v in data.items() if k != "hourly"},
+                question=u.text,
+                topic=query,
             )
     public = city + "气象信息，" + query
     if search_allowed(u.text, router.options, public):

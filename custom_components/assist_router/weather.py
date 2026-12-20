@@ -44,7 +44,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class CityWeather(WeatherEntity):
-    _attr_supported_features = WeatherEntityFeature.FORECAST_DAILY
+    _attr_supported_features = (
+        WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
+    )
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_native_precipitation_unit = UnitOfPrecipitationDepth.MILLIMETERS
     _attr_attribution = "Weather by Open-Meteo, locations by GeoNames (CC BY 4.0)"
@@ -71,7 +73,7 @@ class CityWeather(WeatherEntity):
             if self._attr_condition == "sunny" and not self.data.get("is_day", True):
                 self._attr_condition = "clear-night"
         if self.entity_id:
-            await self.async_update_listeners(("daily",))
+            await self.async_update_listeners(("daily", "hourly"))
 
     async def async_forecast_daily(self):
         if not self.data:
@@ -89,4 +91,22 @@ class CityWeather(WeatherEntity):
                 precipitation_probability=row["precipitation_probability_pct"],
             )
             for day, row in self.data["daily"].items()
+        ]
+
+    async def async_forecast_hourly(self):
+        if not self.data:
+            return None
+        zone = ZoneInfo(self.data["timezone"])
+        return [
+            dict(
+                datetime=datetime.fromisoformat(row["time"])
+                .replace(tzinfo=zone)
+                .isoformat(),
+                condition="clear-night"
+                if not row["is_day"] and row["condition"] == "晴"
+                else CONDITIONS.get(row["condition"]),
+                native_temperature=row["temperature"],
+                precipitation_probability=row["probability"],
+            )
+            for row in self.data.get("hourly", [])
         ]

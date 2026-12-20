@@ -1337,11 +1337,22 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         )
         data = dict(
             current=dict(time="2026-01-01T12:00", weather_code=3, temperature_2m=6),
+            hourly=dict(
+                time=[f"2026-01-01T{h:02d}:00" for h in range(24)]
+                + [f"2026-01-02T{h:02d}:00" for h in range(24)],
+                temperature_2m=[5] * 48,
+                weather_code=[0] * 48,
+                is_day=[0] * 48,
+                precipitation_probability=[0] * 48,
+            ),
             daily=rows,
         )
         with patch.object(meteo, "fetch", side_effect=[places, data, places, data]):
             forecast = await meteo.read(self.r.hass, "北京")
             self.assertEqual(len(forecast["daily"]), 7)
+            self.assertEqual(len(forecast["hourly"]), 24)
+            self.assertEqual(forecast["hourly"][0]["time"], "2026-01-01T13:00")
+            self.assertEqual(forecast["hourly"][-1]["time"], "2026-01-02T12:00")
             self.assertEqual(forecast["daily"]["2026-01-03"]["condition"], "小雨")
             self.assertNotIn("latitude", str(forecast))
             rows["time"][0] = "2025-12-31"
@@ -1441,6 +1452,18 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         with patch.object(meteo, "read", return_value=data) as read:
             await entity.async_update()
             self.assertEqual(entity._attr_condition, "clear-night")
+            entity.data["hourly"] = [
+                dict(
+                    time="2026-12-21T02:00",
+                    condition="晴",
+                    is_day=0,
+                    temperature=8,
+                    probability=20,
+                )
+            ]
+            hours = await entity.async_forecast_hourly()
+            self.assertEqual(hours[0]["condition"], "clear-night")
+            self.assertTrue(hours[0]["datetime"].endswith("+08:00"))
             rows = await entity.async_forecast_daily()
             self.assertEqual(len(rows), 7)
             self.assertEqual(rows[0]["condition"], "rainy")

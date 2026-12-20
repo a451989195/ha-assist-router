@@ -20,6 +20,20 @@ async def _reload(hass, entry):
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+async def async_setup(hass, config):
+    from pathlib import Path
+    from homeassistant.components.http import StaticPathConfig
+
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                "/assist_router/sky.js", str(Path(__file__).with_name("sky.js")), False
+            )
+        ]
+    )
+    return True
+
+
 async def async_setup_entry(hass, entry):
     from types import SimpleNamespace
     from homeassistant.util import dt
