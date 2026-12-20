@@ -1378,3 +1378,81 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             for _ in range(2):
                 self.assertIsNone(await meteo.cached(self.r, "上海"))
             read.assert_awaited_once()
+
+    async def test_short_weather(self):
+        from unittest.mock import patch
+
+        self.enable_meteo()
+        data = dict(
+            city="杭州",
+            today="2026-12-31",
+            daily={
+                "2027-01-01": dict(
+                    condition="晴",
+                    templow=1,
+                    temperature=8,
+                    precipitation_probability_pct=20,
+                )
+            },
+        )
+        with patch("custom_components.assist_router.meteo.read", return_value=data):
+            self.r.model.side_effect = [dict(kind="weather", day=1)]
+            response = await self.say("明天天气怎么样")
+            answer = response.response.async_set_speech.call_args.args[0]
+            self.assertIn("杭州明天（01月01日）晴", answer)
+            self.assertLess(len(answer), 50)
+            self.r.model.assert_awaited_once()
+            self.r.model.side_effect = [dict(kind="weather", day=None), "出行建议"]
+            await self.say("适合出行吗")
+            self.assertEqual(self.r.model.await_args.args[1], "forecast")
+
+    async def test_weather_entity(self):
+        import asyncio
+        from unittest.mock import patch
+        from custom_components.assist_router import meteo
+
+        self.enable_meteo()
+        mock = MagicMock()
+        mock.WeatherEntity = object
+        with patch.dict(
+            sys.modules,
+            {
+                "homeassistant.components.weather": mock,
+                "homeassistant.const": MagicMock(),
+            },
+        ):
+            from custom_components.assist_router.weather import CityWeather
+        entity = CityWeather(NS(entry_id="demo", runtime_data=self.r), "杭州", "上海")
+        entity.entity_id = None
+        row = dict(
+            condition="小雨",
+            temperature=12,
+            templow=6,
+            precipitation_mm=2,
+            precipitation_probability_pct=70,
+        )
+        data = dict(
+            current="晴",
+            is_day=0,
+            timezone="Asia/Shanghai",
+            temperature=10,
+            daily={f"2026-12-{i}": row for i in range(21, 28)},
+        )
+        with patch.object(meteo, "read", return_value=data) as read:
+            await entity.async_update()
+            self.assertEqual(entity._attr_condition, "clear-night")
+            rows = await entity.async_forecast_daily()
+            self.assertEqual(len(rows), 7)
+            self.assertEqual(rows[0]["condition"], "rainy")
+            self.assertEqual(rows[0]["native_templow"], 6)
+            self.assertEqual(await meteo.cached(self.r, "上海"), data)
+            self.assertEqual(read.await_count, 2)
+
+    async def test_quiet_start(self):
+        from unittest.mock import patch
+        import struct
+
+        with patch.dict(sys.modules, {"custom_components.doubao_speech": MagicMock()}):
+            from custom_components.assist_router.streaming import quiet
+        self.assertTrue(quiet(bytes(3200)))
+        self.assertFalse(quiet(struct.pack("<h", 500) * 1600))

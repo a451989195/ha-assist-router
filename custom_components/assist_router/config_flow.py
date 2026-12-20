@@ -50,12 +50,16 @@ class RouterOptions(OptionsFlow):
                         "direct_lights",
                         "autonomous",
                         "open_meteo",
+                        "weather_card",
                     )
                 }
                 | {
                     probatio.Optional(
+                        "preload_city", default=defaults.get("preload_city", "")
+                    ): str,
+                    probatio.Optional(
                         "home_city", default=defaults.get("home_city", "")
-                    ): str
+                    ): str,
                 }
             ),
         )

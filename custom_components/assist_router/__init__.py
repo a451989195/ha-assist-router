@@ -21,12 +21,20 @@ async def _reload(hass, entry):
 
 
 async def async_setup_entry(hass, entry):
+    from types import SimpleNamespace
+    from homeassistant.util import dt
+
+    entry.runtime_data = SimpleNamespace(
+        hass=hass, forecasts={}, weather_tasks={}, local_now=dt.now
+    )
     entry.async_on_unload(entry.add_update_listener(_reload))
-    await hass.config_entries.async_forward_entry_setups(entry, ["conversation", "stt"])
+    await hass.config_entries.async_forward_entry_setups(
+        entry, ["conversation", "stt", "weather"]
+    )
     return True
 
 
 async def async_unload_entry(hass, entry):
     return await hass.config_entries.async_unload_platforms(
-        entry, ["conversation", "stt"]
+        entry, ["conversation", "stt", "weather"]
     )

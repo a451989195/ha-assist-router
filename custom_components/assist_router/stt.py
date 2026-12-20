@@ -17,6 +17,7 @@ def failure_reason(error):
         "Empty or truncated audio": "missing_or_truncated_audio",
         "ASR closed without final frame": "closed_before_final",
         "Premature ASR final frame": "early_final",
+        "Initial silence": "initial_silence",
         "Empty final transcript": "empty_transcript",
         "Invalid ASR response": "invalid_response",
     }.get(str(error), type(error).__name__)
@@ -59,7 +60,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 TimeoutError,
                 OSError,
             ) as err:
-                _LOGGER.warning("Live recognition failed (%s)", failure_reason(err))
+                reason = failure_reason(err)
+                if reason in ("initial_silence", "empty_transcript"):
+                    _LOGGER.debug("No speech recognized (%s)", reason)
+                    return SpeechResult("", SpeechResultState.SUCCESS)
+                _LOGGER.warning("Live recognition failed (%s)", reason)
                 return SpeechResult("", SpeechResultState.ERROR)
             return SpeechResult(text, SpeechResultState.SUCCESS)
 

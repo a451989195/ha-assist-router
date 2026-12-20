@@ -24,6 +24,8 @@
           "model_first": "由 DeepSeek 理解每轮请求（可能计费，设备写入需确认）",
           "home_city": "家庭预报对应的城市（可选）",
           "continuous": "连续语音对话（模型优先模式，回答后请求再次开麦，说“结束对话”停止）",
+          "weather_card": "提供 Open-Meteo 天气实体并每十分钟更新城市预报",
+          "preload_city": "额外预加载的公开城市名（可选）",
           "open_meteo": "使用 Open-Meteo 查询城市天气（发送城市名，搜索备用遵循联网设置）",
           "autonomous": "DeepSeek 自主判断设备、动作和上下文（需模型优先，可直接开关两盏灯）",
           "direct_lights": "明确灯控免确认（模型优先模式，自主模式含双灯开关）"

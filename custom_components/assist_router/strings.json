@@ -24,6 +24,8 @@
           "model_first": "Model-first conversations (charges may apply, confirm device writes)",
           "home_city": "City for local forecasts (optional)",
           "continuous": "Continuous voice in model-first mode (request listening after replies, say 结束对话 to stop)",
+          "weather_card": "Provide an Open-Meteo weather entity and refresh city forecasts every ten minutes",
+          "preload_city": "Additional public city to preload (optional)",
           "open_meteo": "Use Open-Meteo for city forecasts (sends city name, web fallback follows search settings)",
           "autonomous": "Autonomous device and context decisions in model-first mode, including two-light commands",
           "direct_lights": "Skip confirmation for clear light or light-group power and brightness commands in model-first mode"

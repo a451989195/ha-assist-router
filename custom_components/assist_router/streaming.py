@@ -52,6 +52,12 @@ async def packets(stream, size):
     yield bytes(buf), True
 
 
+def quiet(block):
+    # Signed 16-bit PCM, only near-silence (RMS below about -54 dBFS).
+    samples = memoryview(block).cast("h")
+    return sum(v * v for v in samples) < len(samples) * 64 * 64
+
+
 async def recognize_stream(session, api_key, resource_id, stream, rate):
     cid = str(uuid.uuid4())
     headers = {
@@ -96,7 +102,15 @@ async def recognize_stream(session, api_key, resource_id, stream, rate):
 
             async def send():
                 nonlocal sent_last
+                silent_bytes = 0
                 async for block, last in packets(stream, rate // 10 * 2):
+                    if silent_bytes is not None:
+                        if not quiet(block):
+                            silent_bytes = None
+                        else:
+                            silent_bytes += len(block)
+                            if silent_bytes >= rate * 2 * 8:
+                                raise api.DoubaoError("Initial silence")
                     flags = api._ASR_F_LAST if last else api._ASR_F_NONE
                     sent_last = last
                     await ws.send_bytes(
