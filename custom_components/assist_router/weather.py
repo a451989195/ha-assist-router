@@ -22,6 +22,7 @@ CONDITIONS = {
     "中雨": "rainy",
     "大雨": "pouring",
     "冻雨": "snowy-rainy",
+    "雨夹雪": "snowy-rainy",
     "降雪": "snowy",
     "阵雨": "rainy",
     "阵雪": "snowy",
@@ -68,6 +69,16 @@ class CityWeather(WeatherEntity):
         self.data = results[0]
         self._attr_available = bool(self.data)
         if self.data:
+            source = self.data.get("source", "Open-Meteo")
+            attributions = self.data.get("attributions", [])
+            self._attr_extra_state_attributes = dict(
+                weather_source=source, weather_attributions=attributions
+            )
+            self._attr_attribution = (
+                ", ".join([source, *attributions])
+                if source == "和风天气"
+                else "Weather by Open-Meteo, locations by GeoNames (CC BY 4.0)"
+            )
             self._attr_native_temperature = self.data["temperature"]
             self._attr_condition = CONDITIONS.get(self.data["current"])
             if self._attr_condition == "sunny" and not self.data.get("is_day", True):

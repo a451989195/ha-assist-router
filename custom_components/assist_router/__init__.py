@@ -40,7 +40,13 @@ async def async_setup_entry(hass, entry):
     from homeassistant.util import dt
 
     entry.runtime_data = SimpleNamespace(
-        hass=hass, forecasts={}, weather_tasks={}, local_now=dt.now
+        hass=hass,
+        forecasts={},
+        weather_tasks={},
+        local_now=dt.now,
+        qweather_credentials=entry.options.get("qweather_credentials")
+        if entry.options.get("qweather_enabled")
+        else None,
     )
     entry.async_on_unload(entry.add_update_listener(_reload))
     await hass.config_entries.async_forward_entry_setups(

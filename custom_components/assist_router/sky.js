@@ -115,6 +115,8 @@ class AssistSky extends HTMLElement{
     const el=this.shadowRoot;
     const entity=this._hass?.states[this.config.entity],c=entity?.state;
     const ok=entity&&c!=="unavailable"&&c!=="unknown";
+    const source=entity?.attributes.weather_source;
+    const attribution=(entity?.attributes.weather_attributions||[]).map(s=>/^https:\/\/[a-z0-9./_-]+$/i.test(s)?`<a href="${safe(s)}" target="_blank" rel="noopener noreferrer" style="color:inherit">数据来源</a>`:safe(s)).join(' · ');
     const city=safe(this.config.city||entity?.attributes.friendly_name?.replace(/^Open-Meteo\s*/,"")||"天气");
     const first=ok&&this.daily[0];
     const date=first?new Date(first.datetime):null;
@@ -130,6 +132,7 @@ class AssistSky extends HTMLElement{
       <div class="glass week"><div class="legend"><span>七日预报</span><span class="key">最高</span><span class="key low">最低</span></div>
       <div class="days">${this.daily.map((r,i)=>`<div class="cell"><small>${i?"周"+days[new Date(r.datetime).getDay()]:"今天"}</small>${icon(r.condition)}</div>`).join("")}</div>
       ${this.daily.length?chart(this.daily):'<div class="empty">暂无逐日预报</div>'}</div>`:""}
+      ${ok&&source?`<div style="font-size:11px;text-align:right;padding:0 12px 6px">${safe(source)}${attribution?' · '+attribution:''}</div>`:""}
       </ha-card>`;
     if(scroll&&el.querySelector(".hours"))el.querySelector(".hours").scrollLeft=scroll;
     el.querySelector("button").onclick=()=>this.dispatchEvent(new CustomEvent("hass-more-info",{detail:{entityId:this.config.entity},bubbles:true,composed:true}));

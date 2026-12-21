@@ -51,6 +51,7 @@ class Router(conversation.ConversationEntity):
         store = getattr(entry, "runtime_data", None)
         self.forecasts = store.forecasts if store else {}
         self.weather_tasks = store.weather_tasks if store else {}
+        self.qweather_credentials = getattr(store, "qweather_credentials", None)
 
     @property
     def supported_languages(self):

@@ -1,6 +1,11 @@
 import probatio
 from homeassistant.config_entries import ConfigFlow, OptionsFlow
 from homeassistant.core import callback
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 from . import DOMAIN, provider
 
 
@@ -51,9 +56,14 @@ class RouterOptions(OptionsFlow):
                         "autonomous",
                         "open_meteo",
                         "weather_card",
+                        "qweather_enabled",
                     )
                 }
                 | {
+                    probatio.Optional(
+                        "qweather_credentials",
+                        default=defaults.get("qweather_credentials", ""),
+                    ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
                     probatio.Optional(
                         "preload_city", default=defaults.get("preload_city", "")
                     ): str,

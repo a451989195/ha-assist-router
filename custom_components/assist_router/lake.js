@@ -98,6 +98,8 @@ h2 .meta{margin-left:auto;font-size:12px;font-weight:500;letter-spacing:0;opacit
 .weatherhead>div{min-width:0}
 .city{font-size:16px;font-weight:570;display:flex;align-items:center;gap:5px}
 .city svg{width:14px;height:14px}
+.weather-source{font-size:10px;line-height:13px;flex-shrink:0;text-align:right;color:inherit}
+.weather-source a{color:inherit;text-decoration:underline}
 .current{font-size:55px;font-weight:300;letter-spacing:-2px;line-height:1.1;margin:5px 0}
 .tempdesc{display:flex;align-items:center;gap:10px}
 .tempdesc span{font-size:16px;white-space:nowrap}
@@ -493,8 +495,10 @@ class AssistLake extends HTMLElement{
    const ok=this.ok(6),a=this.attr(6),c=this.state(6)?.state,d=this.daily[0];
    const now=ok?words[c]||'天气':'暂无数据';
    const head=`<div><div class="city">${esc(this.cfg.city)} ${icon('location')}</div><div class="tempdesc"><div class="current">${ok?deg(a.temperature):'—'}</div><span>${now}</span></div><div class="minmax">${ok&&d?'最高 '+deg(d.temperature)+'　最低 '+deg(d.templow):''}</div></div>${ok?glyph(c,true):''}`;
+   const attribution=(a.weather_attributions||[]).map(s=>/^https:\/\/[a-z0-9./_-]+$/i.test(s)?`<a href="${esc(s)}" target="_blank" rel="noopener noreferrer">数据来源</a>`:esc(s)).join(' · ');
+   const source=a.weather_source?`<div class="weather-source">${esc(a.weather_source)}${attribution?' · '+attribution:''}</div>`:'';
    const hours=this.hourly.map(r=>`<div>${new Date(r.datetime).getHours()}时${glyph(r.condition)}<b>${deg(r.temperature)}</b><small>${pct(r.precipitation_probability)}</small></div>`).join('');
-   return '<div class="panel weather">'+btn(6,'info',head,'天气详情',true,'weatherhead')+(ok?'<div class="hourly" tabindex="0" aria-label="逐小时预报">'+(hours||'暂无逐小时预报')+'</div>'+chart(this.daily):'<div>天气暂不可用</div>')+'</div>';
+   return '<div class="panel weather">'+btn(6,'info',head,'天气详情',true,'weatherhead')+(ok?'<div class="hourly" tabindex="0" aria-label="逐小时预报">'+(hours||'暂无逐小时预报')+'</div>'+chart(this.daily)+source:'<div>天气暂不可用</div>')+'</div>';
  }
  light(i){
    const on=this.state(i)?.state==='on',dim=i<14,ok=this.ok(i),level=on?this.attr(i).brightness:0;

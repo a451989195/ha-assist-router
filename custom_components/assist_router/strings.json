@@ -28,7 +28,9 @@
           "preload_city": "Additional public city to preload (optional)",
           "open_meteo": "Use Open-Meteo for city forecasts (sends city name, web fallback follows search settings)",
           "autonomous": "Autonomous device and context decisions in model-first mode, including two-light commands",
-          "direct_lights": "Skip confirmation for clear light or light-group power and brightness commands in model-first mode"
+          "direct_lights": "Skip confirmation for clear light or light-group power and brightness commands in model-first mode",
+          "qweather_enabled": "Prefer QWeather (automatic Open-Meteo fallback)",
+          "qweather_credentials": "QWeather JWT credentials JSON (admin only)"
         }
       }
     }

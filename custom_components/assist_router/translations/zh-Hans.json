@@ -28,7 +28,9 @@
           "preload_city": "额外预加载的公开城市名（可选）",
           "open_meteo": "使用 Open-Meteo 查询城市天气（发送城市名，搜索备用遵循联网设置）",
           "autonomous": "DeepSeek 自主判断设备、动作和上下文（需模型优先，可直接开关两盏灯）",
-          "direct_lights": "明确灯控免确认（模型优先模式，自主模式含双灯开关）"
+          "direct_lights": "明确灯控免确认（模型优先模式，自主模式含双灯开关）",
+          "qweather_enabled": "和风天气优先（Open-Meteo 自动备用）",
+          "qweather_credentials": "和风天气 JWT 凭据 JSON（仅管理员配置）"
         }
       }
     }

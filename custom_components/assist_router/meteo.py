@@ -11,6 +11,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .semantic import search_allowed, NO_SEARCH
 from .rules import clean
+from . import qweather
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,7 +24,7 @@ query 为可单独理解的公开天气问题，补全日期和天气需求，�
 台风路径、气象预警、实时灾情、预报范围外的天气或明确要求搜索用 live=true。普通预报和生活建议用 false。
 """
 
-FORECAST = """根据本轮 JSON 的 Open-Meteo 数据用中文答复。开头说城市，说明日期，优先本轮数据，不能沿用上次的数值。
+FORECAST = """根据本轮 JSON 的天气数据用中文答复。结尾简短说明 source 字段中的天气来源。开头说城市，说明日期，优先本轮数据，不能沿用上次的数值。
 today 是当地日期。明天为第二行，后天为第三行。仅用本轮数据，逐日最低最高不要颠倒，降雨概率与降水量分开。
 只回答所问时段，单日绝不补充一周。仅问周报时概括七天温度和降雨趋势。只有问周末出行才给周末建议。"""
 
@@ -58,12 +59,20 @@ async def fetch(session, url, **params):
         return await response.json()
 
 
-async def read(hass, city):
+async def read(hass, city, credentials=None):
     session = async_get_clientsession(hass)
     # Public city centres from GeoNames via Open-Meteo (not HA locations).
     place = {
-        "杭州": {"latitude": 30.29365, "longitude": 120.16142},
-        "上海": {"latitude": 31.22222, "longitude": 121.45806},
+        "杭州": {
+            "latitude": 30.29365,
+            "longitude": 120.16142,
+            "timezone": "Asia/Shanghai",
+        },
+        "上海": {
+            "latitude": 31.22222,
+            "longitude": 121.45806,
+            "timezone": "Asia/Shanghai",
+        },
     }.get(city)
     if not place:
         places = await fetch(
@@ -84,6 +93,24 @@ async def read(hass, city):
         )
         if not place:
             raise ValueError("city not found")
+    if credentials:
+        try:
+            async with asyncio.timeout(5):
+                return await qweather.read(session, city, place, credentials)
+        except (
+            TimeoutError,
+            ClientError,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            IndexError,
+            AttributeError,
+            ImportError,
+        ) as exc:
+            _LOGGER.warning(
+                "QWeather unavailable, using Open-Meteo (%s)", type(exc).__name__
+            )
     data = await fetch(
         session,
         "https://api.open-meteo.com/v1/forecast",
@@ -139,6 +166,7 @@ async def read(hass, city):
     return dict(
         hourly=hours,
         city=city,
+        source="Open-Meteo",
         is_day=data["current"].get("is_day", 1),
         timezone=data.get("timezone", "UTC"),
         today=str(today),
@@ -152,7 +180,12 @@ async def read(hass, city):
 async def refresh(router, key):
     try:
         async with asyncio.timeout(18):
-            data = await read(router.hass, key[0])
+            credentials = getattr(router, "qweather_credentials", None)
+            data = (
+                await read(router.hass, key[0], credentials)
+                if credentials
+                else await read(router.hass, key[0])
+            )
     except (
         TimeoutError,
         ClientError,
@@ -200,7 +233,8 @@ def single_day(data, day):
     label = ("今天", "明天", "后天")[day]
     prob = row.get("precipitation_probability_pct")
     rain = f"，降水概率百分之{prob}" if prob is not None else ""
-    return f"{data['city']}{label}（{stamp[5:7]}月{stamp[8:]}日）{row['condition']}，{row['templow']}到{row['temperature']}度{rain}。"
+    source = f"（{data['source']}）" if data.get("source") else ""
+    return f"{data['city']}{label}（{stamp[5:7]}月{stamp[8:]}日）{row['condition']}，{row['templow']}到{row['temperature']}度{rain}。{source}"
 
 
 async def cached(router, city):

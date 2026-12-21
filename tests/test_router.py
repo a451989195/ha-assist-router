@@ -1359,6 +1359,40 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await meteo.read(self.r.hass, "北京")
 
+    async def test_qweather_primary_and_fallback(self):
+        from unittest.mock import patch
+        from custom_components.assist_router import meteo
+
+        data = {"source": "和风天气", "daily": {}, "hourly": []}
+        with (
+            patch.object(meteo.qweather, "read", return_value=data) as primary,
+            patch.object(meteo, "fetch") as fallback,
+        ):
+            self.assertEqual(await meteo.read(self.r.hass, "杭州", "credentials"), data)
+            primary.assert_awaited_once()
+            fallback.assert_not_awaited()
+        rows = dict(
+            time=[f"2026-01-0{i}" for i in range(1, 8)],
+            weather_code=[0] * 7,
+            temperature_2m_min=[1] * 7,
+            temperature_2m_max=[2] * 7,
+            precipitation_sum=[0] * 7,
+            precipitation_probability_max=[0] * 7,
+        )
+        backup = dict(
+            current=dict(time="2026-01-01T12:00", weather_code=0, temperature_2m=1),
+            daily=rows,
+        )
+        for error in (TimeoutError, ValueError, KeyError):
+            with (
+                patch.object(meteo.qweather, "read", side_effect=error),
+                patch.object(meteo, "fetch", return_value=backup) as fallback,
+            ):
+                result = await meteo.read(self.r.hass, "杭州", "credentials")
+                self.assertEqual(result["source"], "Open-Meteo")
+                self.assertEqual(len(result["daily"]), 7)
+                fallback.assert_awaited_once()
+
     async def test_meteo_background(self):
         import asyncio
         from unittest.mock import patch
