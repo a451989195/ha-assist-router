@@ -73,6 +73,11 @@ async def read(hass, city, credentials=None):
             "longitude": 121.45806,
             "timezone": "Asia/Shanghai",
         },
+        "玉环": {
+            "latitude": 28.13304,
+            "longitude": 121.22657,
+            "timezone": "Asia/Shanghai",
+        },
     }.get(city)
     if not place:
         places = await fetch(
@@ -285,7 +290,29 @@ async def weather(router, u, decision, history):
     if decision.get("live") is not True:
         data = await cached(router, city)
         if data:
-            return single_day(data, decision.get("day")) or dict(
+            day = decision.get("day")
+            if history and re.fullmatch(
+                r"(?:那)?" + re.escape(city) + r"市?(?:呢|怎么样)?[？?]?", clean(u.text)
+            ):
+                previous = (
+                    re.match(
+                        r"^[一-鿿]{2,15}?(今天|明天|后天)（(\d{2})月(\d{2})日）",
+                        history[-1]["content"],
+                    )
+                    if history[-1].get("role") == "assistant"
+                    else None
+                )
+                if previous:
+                    today = date.fromisoformat(data["today"])
+                    for offset in range(3):
+                        requested = today + timedelta(days=offset)
+                        if (requested.month, requested.day) == (
+                            int(previous[2]),
+                            int(previous[3]),
+                        ):
+                            day = offset
+                            break
+            return single_day(data, day) or dict(
                 {k: v for k, v in data.items() if k != "hourly"},
                 question=u.text,
                 topic=query,

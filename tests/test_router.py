@@ -1451,6 +1451,49 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             await self.say("适合出行吗")
             self.assertEqual(self.r.model.await_args.args[1], "forecast")
 
+    async def test_weather_city_only_followup_preserves_date(self):
+        from unittest.mock import patch
+
+        self.enable_meteo()
+
+        def data(city):
+            return dict(
+                city=city,
+                today="2026-12-21",
+                daily={
+                    "2026-12-22": dict(
+                        condition="晴",
+                        templow=1,
+                        temperature=8,
+                        precipitation_probability_pct=0,
+                    ),
+                    "2026-12-23": dict(
+                        condition="多云",
+                        templow=5,
+                        temperature=12,
+                        precipitation_probability_pct=0,
+                    ),
+                },
+            )
+
+        with patch(
+            "custom_components.assist_router.meteo.read",
+            side_effect=[data("杭州"), data("玉环")],
+        ):
+            self.r.model.side_effect = [
+                dict(kind="weather", city="杭州", day=1),
+                dict(kind="weather", city="玉环", day=2),
+            ]
+            first = await self.say("杭州明天天气")
+            self.assertIn(
+                "明天（12月22日）", first.response.async_set_speech.call_args.args[0]
+            )
+            second = await self.say("玉环呢？")
+            self.assertIn(
+                "玉环明天（12月22日）",
+                second.response.async_set_speech.call_args.args[0],
+            )
+
     async def test_weather_entity(self):
         import asyncio
         from unittest.mock import patch
