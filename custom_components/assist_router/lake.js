@@ -463,6 +463,7 @@ class AssistLake extends HTMLElement{
  state(i){return this.h.states[this.cfg.entities[i]]}
  attr(i){return this.state(i)?.attributes||{}}
  ok(i){return !!this.state(i)&&!['unavailable','unknown'].includes(this.state(i).state)}
+ allLightsOff(){return fixtures.every((_,i)=>this.state(i+10)?.state==='off')}
  name(i){return esc(this.cfg.labels?.[i]||this.attr(i).friendly_name||'设备')}
  battery(i){return this.ok(i)?pct(Number(this.state(i).state)):'—'}
  info(i){this.dispatchEvent(new CustomEvent('hass-more-info',{bubbles:true,composed:true,detail:{entityId:this.cfg.entities[i]}}))}
@@ -479,7 +480,10 @@ class AssistLake extends HTMLElement{
    const domain=types[i],attrs=this.attr(i),data={entity_id:this.cfg.entities[i]};
    let service;
    if(domain==='light'){
-     if(a==='toggle')service=this.state(i).state==='on'?'turn_off':'turn_on';
+     if(a==='toggle'){
+       const turnOn=i===0?this.allLightsOff():this.state(i).state!=='on';
+       service=turnOn?'turn_on':'turn_off';
+     }
      else if(a==='set'&&i>=10&&i<14&&valid(v)&&v>=0&&v<=100){
        service=v?'turn_on':'turn_off';if(v)data.brightness_pct=v;
      }
@@ -514,7 +518,7 @@ class AssistLake extends HTMLElement{
    const chip=(i,id,label,warn=false)=>btn(i,'info',icon(id)+label,this.name(i),true,'chip'+(warn?' warn':''));
    return `<div class="top"><time></time><div class="grp">iPad　${this.battery(4)}${icon('battery','battery')}</div></div>
    <header><div class="title">${icon('home')}<h1>我的家</h1></div><div class="metas">
-     ${btn(0,'toggle',icon("bulb")+count+" 组灯亮着","切换全屋灯光",this.ok(0),"chip")}
+     ${btn(0,'toggle',icon("bulb")+count+" 组灯亮着",this.allLightsOff()?"开启全屋灯光":"关闭全屋灯光",this.ok(0),"chip")}
      ${chip(1,'lock','入户门'+door,['已开锁','门未关','门虚掩'].includes(door))}
      ${chip(2,'battery','门锁 '+this.battery(2)+' · '+this.battery(3),[2,3].some(i=>this.ok(i)&&Number(this.state(i).state)<20))}
      ${chip(4,'ipad','iPad '+this.battery(4))}
