@@ -190,6 +190,27 @@ button.weatherhead{text-align:left;width:100%}
 #screen .chip.warn{background:#5c2b30c9;color:#ffe2b5}
 .tempdesc span{font-size:15px}
 .nowday{font-size:12px}
+/* Desktop browsers render the cards at native CSS sizes, rather than
+   stretching the tablet's fixed-size landscape layout. */
+#screen.desktop{position:relative;width:100%;max-width:1640px;height:100%;min-height:720px;margin:0 auto;display:flex;flex-direction:column;overflow:visible;background:none;transform:none;padding:17px 24px 22px}
+#screen.desktop.b{--tile:rgba(18,20,39,.64);--glass:blur(12px) saturate(120%)}
+.desktop .top{flex-shrink:0}
+.desktop header{height:auto;min-height:79px;flex-shrink:0;flex-wrap:wrap;gap:10px}
+.desktop main{flex:1;min-height:0;grid-template-columns:minmax(0,1.035fr) minmax(0,1fr) minmax(0,1.05fr);gap:18px;align-items:stretch}
+.desktop .col{display:flex;flex-direction:column;min-height:0}
+.desktop .stack{flex:1;height:auto;min-height:0}
+.desktop .left{grid-template-rows:minmax(345px,1fr) 88px 88px}
+.desktop .middle{grid-template-rows:repeat(6,minmax(74px,1fr))}
+.desktop .right{grid-template-rows:repeat(4,minmax(98px,1fr)) minmax(104px,1fr)}
+.desktop .weather{padding:12px 14px}
+.desktop .current{font-size:50px;line-height:1;margin:3px 0}
+.desktop .bigicon{height:80px;width:92px}
+.desktop .hourly{padding:8px 0}
+.desktop .hourly div,.desktop .week>div{gap:4px}
+.desktop .chart{height:72px}
+.desktop .weather-source{font-size:11px}
+.desktop .sub{color:#ffffffd1}
+.desktop .on .sub{color:var(--onMuted)}
 /* In a panel the custom element can have display:contents. Only the inner
    viewport has a reliable box. Narrow layouts flow without a scaled canvas. */
 .jump{display:none}
@@ -414,9 +435,17 @@ class AssistLake extends HTMLElement{
    const viewport=window.visualViewport;
    const height=viewport?.scale===1?viewport.height:window.innerHeight;
    const h=Math.max(180,Math.floor(height-Math.max(0,rect.top)));
+   const finePointer=window.matchMedia('(hover:hover) and (pointer:fine)').matches;
    const portrait=w>=740&&h>=885&&w/h<1.04;
-   const compact=!portrait&&(w<940||h<560);
+   const compact=finePointer||(!portrait&&(w<940||h<560));
    this.view.style.height=h+'px';
+   if(finePointer&&w>=940){
+     this.screen.className='b desktop';
+     this.screen.style.transform='none';
+     this.screen.style.top='0';
+     this.view.style.overflowY='auto';
+     return;
+   }
    if(compact){
      this.screen.className='b compact '+(w<640?'phone':'portrait')+(w<360?' small':'');
      this.screen.style.transform='none';
