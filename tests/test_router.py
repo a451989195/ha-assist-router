@@ -19,7 +19,7 @@ sys.modules["homeassistant.components"].conversation.ConversationEntity = object
 sys.modules["homeassistant.components"].conversation.ConversationResult = NS
 sys.modules["homeassistant.exceptions"].HomeAssistantError = RuntimeError
 from custom_components.assist_router.conversation import Router, conversation
-from custom_components.assist_router.rules import route
+from custom_components.assist_router.rules import RESTRICTED, route
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
@@ -91,6 +91,57 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             all(c.args[1] in ("plan", "chat") for c in self.r.model.await_args_list)
         )
         self.assertEqual(route("打开台灯", {"a": "台灯", "b": "台灯"})[0], "ask")
+
+    async def test_restricted_devices_scope(self):
+        for label in ("门锁", "开门", "监控", "摄像头", "路由器", "防火墙"):
+            self.assertIsNotNone(RESTRICTED.search(label))
+            self.assertEqual(route("请联网搜索" + label, {})[0], "deny")
+        for label in ("燃气", "浴霸", "洗衣机", "烘干机", "电暖", "加热", "插座"):
+            self.assertIsNone(RESTRICTED.search(label))
+            self.assertNotEqual(route("查询" + label, {})[0], "deny")
+
+    async def test_bath_mode_is_local_and_uses_device_permissions(self):
+        self.r.options["model_first"] = True
+        hass = self.r.hass
+        bath = NS(
+            name="主卫浴霸",
+            entity_id="climate.bath",
+            state="off",
+            attributes={
+                "preset_modes": ["待机", "换气", "干燥", "AI恒温暖"],
+                "preset_mode": "待机",
+                "hvac_modes": ["off", "auto"],
+            },
+        )
+        hass.states.async_all.side_effect = lambda domain: [bath] if domain == "climate" else []
+        hass.states.get.return_value = bath
+
+        async def apply(domain, service, data, **kwargs):
+            self.assertEqual((domain, data["entity_id"]), ("climate", bath.entity_id))
+            self.assertTrue(kwargs["blocking"])
+            if service == "set_preset_mode":
+                bath.attributes["preset_mode"] = data["preset_mode"]
+                bath.state = "auto"
+            else:
+                self.assertEqual((service, data["hvac_mode"]), ("set_hvac_mode", "off"))
+                bath.state = "off"
+
+        hass.services.async_call.side_effect = apply
+        await self.say("打开主卫浴霸换气功能。")
+        self.assertEqual(bath.attributes["preset_mode"], "换气")
+        await self.say("开启主卫浴霸干燥模式")
+        await self.say("关闭主卫浴霸换气")
+        self.assertEqual(bath.state, "auto")
+        self.assertEqual(hass.services.async_call.await_count, 2)
+        await self.say("关闭主卫浴霸")
+        self.assertEqual(bath.state, "off")
+        await self.say("开启公卫浴霸换气")
+        await self.say("打开主卫浴霸制冷")
+        await self.say("打开主卫浴霸换气并开门锁")
+        hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False
+        await self.say("打开主卫浴霸换气")
+        self.assertEqual(hass.services.async_call.await_count, 3)
+        self.r.model.assert_not_called()
 
     async def test_check(self):
         await self.say("书房台灯有点刺眼，帮我调一下")
@@ -393,7 +444,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(proposals, "async_should_expose", return_value=False):
             await self.say("灯有点暗")
-        self.s.name = "浴霸照明"
+        self.s.name = "摄像头照明"
         await self.say("灯有点暗")
         self.s.name = "台灯"
         self.r.hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False

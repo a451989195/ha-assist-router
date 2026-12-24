@@ -35,6 +35,10 @@ from .proposals import CHAT, PLAN, catalog, conflict, question, validate
 _LOGGER = logging.getLogger(__name__)
 MODEL_TURNS = 20
 MODEL_IDLE_SECONDS = 15 * 60
+BATH_COMMAND = re.compile(
+    r"(?:请帮我|帮我|请)?(打开|开启|启动|切换到|设为|关闭|关掉|停止)"
+    r"([㐀-鿿]*?浴霸)([㐀-鿿A-Za-z]*?)(?:功能|模式)?"
+)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -175,6 +179,11 @@ class Router(conversation.ConversationEntity):
             ):
                 return reply("已结束对话。")
 
+        text = clean(u.text)
+        if match := BATH_COMMAND.fullmatch(text):
+            if not (PRIVATE.search(text) or RESTRICTED.search(text)):
+                return reply(await self.execute_bath_mode(match, u.context), continuous)
+
         lights = {
             s.entity_id: names(s.name)
             for s in self.hass.states.async_all("light")
@@ -191,7 +200,7 @@ class Router(conversation.ConversationEntity):
                 room = None
                 if last and last[0] != explicit[1]:
                     last = None
-            if PRIVATE.search(clean(u.text)) or RESTRICTED.search(clean(u.text)):
+            if PRIVATE.search(text) or RESTRICTED.search(text):
                 return reply("该请求涉及受限设备或私人信息，未提交给模型。")
             action, target = "chat", u.text
         else:
@@ -770,6 +779,55 @@ class Router(conversation.ConversationEntity):
                     else "这次没能理解，请再说一次。"
                 )
             return reply("服务暂时不可用，请查看状态再试。")
+
+    async def execute_bath_mode(self, match, context):
+        action, label, mode = match.groups()
+        closing = action in ("关闭", "关掉", "停止")
+        user = await self.hass.auth.async_get_user(context.user_id) if context.user_id else None
+        if not user or not user.is_active:
+            return "当前账号无权操作浴霸。"
+        candidates = [
+            state
+            for state in self.hass.states.async_all("climate")
+            if names(state.name) == names(label)
+            and async_should_expose(self.hass, "conversation", state.entity_id)
+            and user.permissions.check_entity(state.entity_id, POLICY_READ)
+            and user.permissions.check_entity(state.entity_id, POLICY_CONTROL)
+        ]
+        if len(candidates) != 1:
+            return "请明确说出已向语音助手开放的浴霸名称。"
+        state = candidates[0]
+        attrs = state.attributes
+        if state.state in ("unknown", "unavailable"):
+            return label + "当前不可用。"
+        modes = attrs.get("preset_modes") or []
+        if (mode and mode not in modes) or (not closing and not mode):
+            return "请说出" + label + "支持的模式。"
+        if closing and mode and attrs.get("preset_mode") != mode:
+            return label + "当前没有运行" + mode + "。"
+        if closing and "off" not in (attrs.get("hvac_modes") or []):
+            return label + "没有上报可用的关闭模式。"
+
+        service = "set_hvac_mode" if closing else "set_preset_mode"
+        payload = {"entity_id": state.entity_id}
+        payload.update({"hvac_mode": "off"} if closing else {"preset_mode": mode})
+        try:
+            await self.hass.services.async_call(
+                "climate", service, payload, blocking=True, context=context
+            )
+            for _ in range(10):
+                current = self.hass.states.get(state.entity_id)
+                if current and current.state not in ("unknown", "unavailable"):
+                    if closing and current.state == "off":
+                        return label + "已关闭。"
+                    if not closing and current.attributes.get("preset_mode") == mode and (
+                        current.state != "off" or mode == "待机"
+                    ):
+                        return label + "已切换到" + mode + "。"
+                await asyncio.sleep(0.2)
+        except (HomeAssistantError, TimeoutError):
+            pass
+        return "未确认" + label + "状态，请查看设备。"
 
     async def execute_simple(self, item, op, context):
         domain = item.info["domain"]

@@ -23,7 +23,7 @@ PRIVATE = re.compile(
     re.I,
 )
 RESTRICTED = re.compile(
-    "门锁|解锁|开门|摄像|监控|路由|防火墙|燃气|浴霸|洗衣机|烘干机|电暖|加热|插座"
+    "门锁|智能锁|指纹锁|密码锁|解锁|开门|锁门|摄像|监控|路由|防火墙"
 )
 ROOM = r"(?:主卧|次卧|客厅|餐厅|书房|厨房|玄关|阳台|走廊|公卫|主卫|儿童房|卧室)"
 
@@ -31,14 +31,12 @@ ROOM = r"(?:主卧|次卧|客厅|餐厅|书房|厨房|玄关|阳台|走廊|公�
 def route(text, lights, previous=None, room=None, auto_search=False):
 
     s = clean(text)
-    if PRIVATE.search(s):
+    if PRIVATE.search(s) or RESTRICTED.search(s):
         return "deny", None
     if re.search("不要联网|不联网|别联网|禁止联网", s):
         return "no_search", None
     if m := re.match(r"^(?:请|帮我|请帮我)?联网(?:查询?|搜索?)(?:一下)?[，,：:]?", s):
         return "search", s[m.end() :]
-    if RESTRICTED.search(s):
-        return "deny", None
     if s.startswith(
         ("如果", "不要", "别", "不许", "禁止", "先别", "请勿")
     ) and re.search("灯|亮|暗|调高|调低|窗帘|空调|风扇", s):
