@@ -7,7 +7,7 @@ from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.helpers import area_registry, device_registry, entity_registry
 
-from .rules import PRIVATE, RESTRICTED, ROOM, light_name, names
+from .rules import PRIVATE, RESTRICTED, ROOM, device_aliases, light_name, names
 
 CHAT = """简洁中文回答，适合语音。只返回 JSON。普通问题返回 {"kind":"answer","text":"回答"}。
 涉及家庭实际设备、状态、调节需求、口语暗示、疑似语音错字或承接设备追问，返回 {"kind":"devices"}。
@@ -82,6 +82,7 @@ def catalog(hass, user):
                 )
             ):
                 continue
+            aliases = sorted(set(aliases) | device_aliases(name, domain, room))
             actions = ["status"]
             info = dict(
                 name=name,
@@ -149,7 +150,14 @@ def validate(data, items):
 def conflict(request, item, op):
     rooms = set(re.findall(ROOM, request))
     if rooms and (len(rooms) != 1 or rooms != set(re.findall(ROOM, item.label))):
-        return "请再说一次房间、设备和操作？"
+        declared_name = item.info["name"]
+        normalized = names(request)
+        if not any(
+            label in normalized and rooms == set(re.findall(ROOM, label))
+            for label in (declared_name, item.label)
+            if len(label) >= 3
+        ):
+            return "请再说一次房间、设备和操作？"
     up = re.search("调亮|亮度调高|亮一点", request)
     down = re.search("调暗|亮度调低|暗一点", request)
     level = re.search(r"(?:调到|调成|设为)(?:百分之([0-9]{1,3})(?![0-9.])|([0-9]{1,3})[%％])", request)

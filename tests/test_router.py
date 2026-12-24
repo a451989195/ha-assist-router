@@ -19,7 +19,7 @@ sys.modules["homeassistant.components"].conversation.ConversationEntity = object
 sys.modules["homeassistant.components"].conversation.ConversationResult = NS
 sys.modules["homeassistant.exceptions"].HomeAssistantError = RuntimeError
 from custom_components.assist_router.conversation import Router, conversation, intent
-from custom_components.assist_router.rules import RESTRICTED, route
+from custom_components.assist_router.rules import RESTRICTED, device_aliases, clear_light_request, route
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
@@ -182,13 +182,107 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         intent.IntentResponse().async_set_speech.assert_called_with(
             "要关闭主卫浴霸，还是打开哪个模式？"
         )
+        for phrase in ("打开主卫浴霸取暖功能", "打开主位浴霸取暖"):
+            await self.say(phrase)
+            self.assertEqual(bath.attributes["preset_mode"], "AI恒温暖")
+        await self.say("关闭主卫浴霸恒温功能。")
+        self.assertEqual(bath.state, "off")
+        await self.say("打开主卫浴霸恒温暖")
+        self.assertEqual(bath.attributes["preset_mode"], "AI恒温暖")
+        bath.attributes["preset_modes"].append("速暖")
+        await self.say("打开主卫浴霸取暖功能")
+        intent.IntentResponse().async_set_speech.assert_called_with(
+            "主卫浴霸有AI恒温暖、速暖，你指哪一个？"
+        )
+        bath.attributes["preset_modes"].remove("速暖")
+        await self.say("主卫浴霸的取暖可以停了")
+        self.assertEqual(bath.state, "off")
         await self.say("开启公卫浴霸换气")
         await self.say("打开主卫浴霸制冷")
         await self.say("打开主卫浴霸换气并开门锁")
         hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False
         await self.say("打开主卫浴霸换气")
-        self.assertEqual(hass.services.async_call.await_count, 5)
+        self.assertEqual(hass.services.async_call.await_count, 10)
         self.r.model.assert_not_called()
+
+    async def test_bath_colloquial_aliases_and_mode_followup(self):
+        self.r.options.update(model_first=True, direct_lights=True, continuous=True)
+        hass = self.r.hass
+        presets = ["待机", "吹风", "干燥", "换气", "AI恒温暖", "除臭"]
+
+        def device(name, eid):
+            return NS(name=name, entity_id=eid, state="off", last_updated=0, attributes={
+                "preset_modes": presets, "preset_mode": "待机", "hvac_modes": ["off", "auto"]
+            })
+
+        primary = device("主卫浴霸", "climate.primary")
+        guest = device("公卫浴霸", "climate.guest")
+        lights = NS(name="主卫浴霸", entity_id="light.primary", state="off", attributes={}, last_updated=0)
+        all_states = {obj.entity_id: obj for obj in (primary, guest, lights)}
+        hass.states.async_all.side_effect = lambda domain: [
+            obj for obj in all_states.values() if obj.entity_id.startswith(domain + ".")
+        ]
+        hass.states.get.side_effect = all_states.get
+
+        async def apply(domain, service, data, **kwargs):
+            target = all_states[data["entity_id"]]
+            if domain == "climate":
+                if service == "set_preset_mode":
+                    target.state = "auto"
+                    target.attributes["preset_mode"] = data["preset_mode"]
+                else:
+                    self.assertEqual(data["hvac_mode"], "off")
+                    target.state = "off"
+            else:
+                self.assertEqual(domain, "light")
+                target.state = service.removeprefix("turn_")
+
+        self.call.side_effect = apply
+        await self.say("打开主卧卫生间的浴霸")
+        self.call.assert_not_called()
+        await self.say("取暖功能")
+        self.assertEqual(primary.attributes["preset_mode"], "AI恒温暖")
+        await self.say("主卫浴霸现在在运行吗？")
+        intent.IntentResponse().async_set_speech.assert_called_with("主卫浴霸正在运行，模式为AI恒温暖。")
+        await self.say("主浴室浴霸的热风可以停了")
+        self.assertEqual(primary.state, "off")
+        await self.say("客卫浴霸打开通风")
+        self.assertEqual(guest.attributes["preset_mode"], "换气")
+        await self.say("公卫浴霸开去味")
+        self.assertEqual(guest.attributes["preset_mode"], "除臭")
+        await self.say("打开主卫生间浴霸照明灯")
+        self.assertEqual(lights.state, "on")
+        await self.say("打开公卫浴霸", cid="old")
+        key = next(key for key in self.r.sessions if key[-1] == "old")
+        saved = self.r.sessions[key]
+        self.r.sessions[key] = (*saved[:-1], (0, *saved[-1][1:]))
+        await self.say("取暖", cid="old")
+        self.assertEqual(guest.attributes["preset_mode"], "除臭")
+        await self.say("取暖", cid="other")
+        self.assertEqual(self.call.await_count, 5)
+
+        exact = device("客卫浴霸", "climate.guest_exact")
+        all_states[exact.entity_id] = exact
+        await self.say("客卫浴霸打开通风")
+        self.assertEqual(exact.attributes["preset_mode"], "换气")
+        self.assertEqual(guest.attributes["preset_mode"], "除臭")
+
+    def test_device_aliases_and_literal_multi_room_name(self):
+        from custom_components.assist_router import proposals
+
+        self.assertIn("主卧冷气", device_aliases("主卧空调空调", "climate", "主卧"))
+        self.assertIn("主卧纱窗帘", device_aliases("主卧纱帘窗帘电机", "cover", "主卧"))
+        self.assertIn("主卧电扇", device_aliases("风扇灯风扇", "fan", "主卧"))
+        self.assertEqual(clear_light_request("打开玄关灯条", {"light.entrance": "玄关灯带"}, []),
+                         ("on", "light.entrance"))
+        self.assertIsNone(clear_light_request("打开玄关灯条",
+            {"light.entrance": "玄关灯带", "light.second": "玄关灯条"}, []))
+        item = proposals.Candidate("light.hall", 0, {
+            "name": "走廊书房灯", "area": "客厅", "domain": "light", "state": "on"
+        })
+        self.assertIsNone(proposals.conflict("关掉走廊书房灯", item, "off"))
+        self.assertIsNotNone(proposals.conflict("把玄关灯和走廊书房灯关掉", item, "off"))
+        self.assertIsNotNone(proposals.conflict("调亮主卧灯", item, "up"))
 
     async def test_bath_light_does_not_target_same_named_climate(self):
         self.r.options.update(model_first=True, direct_lights=True)
@@ -213,6 +307,10 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         intent.IntentResponse().async_set_speech.assert_called_with("主卫浴霸灯已关闭")
         await self.say("主卫浴霸打开照明。")
         self.assertEqual(light.state, "on")
+        await self.say("主卫浴霸灯先关了吧。")
+        self.assertEqual(light.state, "off")
+        await self.say("主卫浴霸灯要开一下")
+        self.assertEqual(light.state, "on")
         self.r.options["direct_lights"] = False
         await self.say("关闭主卫浴霸灯。")
         self.assertEqual(light.state, "on")
@@ -225,7 +323,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.r.options["direct_lights"] = True
         await self.say("打开主卫浴霸灯")
         self.assertEqual(light.state, "off")
-        self.assertEqual(self.call.await_count, 3)
+        self.assertEqual(self.call.await_count, 5)
         self.r.model.assert_not_called()
 
     async def test_check(self):

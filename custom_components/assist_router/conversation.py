@@ -35,21 +35,59 @@ from .proposals import CHAT, PLAN, catalog, conflict, question, validate
 _LOGGER = logging.getLogger(__name__)
 MODEL_TURNS = 20
 MODEL_IDLE_SECONDS = 15 * 60
-BATH_ACTION = r"(打开|开启|启动|切换到|设为|关闭|关掉|停止|开|关)"
+BATH_ACTION = r"(打开|开启|启动|切换到|设为|关闭|关掉|停止|停|开|关)"
 BATH_DEVICE = r"([\u3400-\u9fff]*?浴霸)"
 BATH_MODE = r"([\u3400-\u9fffA-Za-z]*?)(?:功能|模式)?"
-BATH_ACTION_FIRST = re.compile(r"(?:请帮我|帮我|请)?" + BATH_ACTION + BATH_DEVICE + BATH_MODE)
+BATH_ACTION_FIRST = re.compile(
+    r"(?:请帮我|帮我|请)?" + BATH_ACTION + BATH_DEVICE + BATH_MODE + r"[吧啊呀]?"
+)
 BATH_DEVICE_FIRST = re.compile(
-    r"(?:请把|帮我把|把|请)?" + BATH_DEVICE + r"(?:要)?" + BATH_ACTION + BATH_MODE
+    r"(?:请把|帮我把|把|请)?" + BATH_DEVICE + r"(?:要)?" + BATH_ACTION + BATH_MODE + r"[吧啊呀]?"
+)
+BATH_MODE_FIRST = re.compile(
+    r"(?:请把|帮我把|把|请)?" + BATH_DEVICE + r"(?:的)?" + BATH_MODE
+    + r"(?:先|可以|就|要)?" + BATH_ACTION + r"(?:一下|了)?[吧啊呀]?"
 )
 BATH_NAME_ONLY = re.compile(BATH_DEVICE)
+BATH_STATUS = re.compile(
+    r"(?:请问)?" + BATH_DEVICE
+    + r"(?:现在|目前|这会儿)?(?:的?(?:状态|模式)(?:是什么|怎么样)?|在(?:运行|工作)吗|开着吗|关着吗)[？?]?"
+)
+BATH_ROOM_ALIASES = {
+    "主谓": "主卫", "主位": "主卫", "主卫生间": "主卫",
+    "主卧卫生间": "主卫", "主浴室": "主卫",
+    "公共卫生间": "公卫", "公共浴室": "公卫", "客卫": "公卫",
+}
+BATH_MODE_TERMS = (
+    (frozenset(("取暖", "暖风", "暖气", "热风", "制热", "加热")),
+     r"取暖|恒温暖|暖风|制热|加热|速暖"),
+    (frozenset(("通风", "透气", "排气")), r"换气|通风|排气"),
+    (frozenset(("送风", "凉风")), r"吹风|送风|凉风"),
+    (frozenset(("烘干", "干衣")), r"干燥|烘干|干衣"),
+    (frozenset(("去味", "除味")), r"除臭|除味|去味"),
+)
+
 BATH_ON = ("打开", "开启", "启动", "开")
-BATH_OFF = ("关闭", "关掉", "停止", "关")
+BATH_OFF = ("关闭", "关掉", "停止", "停", "关")
 
 
 def bath_name(label):
     name = names(label)
-    return "主卫浴霸" if name in ("主谓浴霸", "主位浴霸") else name
+    room = name.removesuffix("浴霸")
+    return BATH_ROOM_ALIASES.get(room, room) + "浴霸"
+
+
+def bath_modes_for(mode, modes):
+    requested = mode.casefold()
+    exact = [option for option in modes if option.casefold() == requested]
+    if exact:
+        return exact
+    for aliases, pattern in BATH_MODE_TERMS:
+        if mode in aliases:
+            return [option for option in modes if re.search(pattern, option)]
+    if len(re.findall(r"[\u3400-\u9fff]", mode)) >= 2:
+        return [option for option in modes if requested in option.casefold()]
+    return []
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -245,23 +283,36 @@ class Router(conversation.ConversationEntity):
 
         text = clean(u.text)
         bath_light = None
+        bath_pending = pending if pending and pending[2] == "bath_preset" else None
+        if bath_pending:
+            pending = None
         if not (PRIVATE.search(text) or RESTRICTED.search(text)):
             bath = None
-            if match := BATH_ACTION_FIRST.fullmatch(text):
+            if match := BATH_STATUS.fullmatch(text):
+                bath = "status", match[1], ""
+            elif match := BATH_ACTION_FIRST.fullmatch(text):
                 bath = match.groups()
             elif match := BATH_DEVICE_FIRST.fullmatch(text):
                 label, action, mode = match.groups()
                 bath = action, label, mode
+            elif match := BATH_MODE_FIRST.fullmatch(text):
+                label, mode, action = match.groups()
+                bath = action, label, mode
             elif match := BATH_NAME_ONLY.fullmatch(text):
                 bath = "", match[1], ""
+            elif bath_pending and bath_pending[0] > now:
+                label, options = bath_pending[1]
+                mode = re.sub(r"(?:功能|模式)$", "", text)
+                if bath_modes_for(mode, options):
+                    bath = "打开", label, mode
             if bath:
                 action, label, mode = bath
                 if mode in ("灯", "灯光", "照明", "照明灯"):
                     if action not in BATH_ON + BATH_OFF:
                         return reply("请说明要打开还是关闭浴霸灯？", continuous)
-                    bath_light = "off" if action in BATH_OFF else "on", bath_name(label) + "灯"
+                    bath_light = "off" if action in BATH_OFF else "on", names(label) + "灯"
                 else:
-                    return reply(await self.execute_bath_mode(action, label, mode, u.context), continuous)
+                    return reply(await self.execute_bath_mode(action, label, mode, u.context, key), continuous)
 
         lights = {
             s.entity_id: light_name(s.name)
@@ -272,6 +323,9 @@ class Router(conversation.ConversationEntity):
         if bath_light:
             action, label = bath_light
             matches = [eid for eid, name in lights.items() if name == label]
+            if not matches:
+                label = bath_name(label.removesuffix("灯")) + "灯"
+                matches = [eid for eid, name in lights.items() if name == label]
             if len(matches) != 1:
                 return reply("未找到唯一且已向语音助手开放的" + label + "。")
             target = matches[0]
@@ -882,34 +936,53 @@ class Router(conversation.ConversationEntity):
                 )
             return reply("服务暂时不可用，请查看状态再试。")
 
-    async def execute_bath_mode(self, action, label, mode, context):
-        label = bath_name(label)
+    async def execute_bath_mode(self, action, label, mode, context, key):
+        label = names(label)
         closing = action in BATH_OFF
+        status = action == "status"
         user = await self.hass.auth.async_get_user(context.user_id) if context.user_id else None
         if not user or not user.is_active:
             return "当前账号无权操作浴霸。"
-        candidates = [
-            state
-            for state in self.hass.states.async_all("climate")
-            if names(state.name) == label
-            and async_should_expose(self.hass, "conversation", state.entity_id)
-            and user.permissions.check_entity(state.entity_id, POLICY_READ)
-            and user.permissions.check_entity(state.entity_id, POLICY_CONTROL)
-        ]
+        states = self.hass.states.async_all("climate")
+        candidates = [state for state in states if names(state.name) == label]
+        if not candidates:
+            label = bath_name(label)
+            candidates = [state for state in states if names(state.name) == label]
         if len(candidates) != 1:
             return "请明确说出已向语音助手开放的浴霸名称。"
         state = candidates[0]
+        if not (
+            async_should_expose(self.hass, "conversation", state.entity_id)
+            and user.permissions.check_entity(state.entity_id, POLICY_READ)
+            and (status or user.permissions.check_entity(state.entity_id, POLICY_CONTROL))
+        ):
+            return "当前账号无权操作或读取该浴霸。"
         attrs = state.attributes
         if state.state in ("unknown", "unavailable"):
             return label + "当前不可用。"
         modes = attrs.get("preset_modes") or []
+        if status:
+            if state.state == "off":
+                return label + "当前关闭。"
+            preset = attrs.get("preset_mode")
+            return label + (f"正在运行，模式为{preset}。" if preset else "当前开启。")
         if not action:
             return f"要关闭{label}，还是打开哪个模式？"
         if not closing and not mode:
-            available = "、".join(value for value in modes if value != "待机")
-            return f"{label}要开哪个模式？" + (f"可选{available}。" if available else "")
-        if mode and mode not in modes:
-            return "请说出" + label + "支持的模式。"
+            available = tuple(value for value in modes if value != "待机")
+            if available:
+                self.remember(key, pending=(monotonic() + 45, (label, available), "bath_preset"))
+            return (
+                f"{label}要开哪个模式？"
+                + (f"可选{'、'.join(available)}。" if available else "")
+            )
+        if mode:
+            matches = bath_modes_for(mode, modes)
+            if len(matches) > 1:
+                return f"{label}有{'、'.join(matches)}，你指哪一个？"
+            if not matches:
+                return "请说出" + label + "支持的模式。"
+            mode = matches[0]
         if closing and mode and attrs.get("preset_mode") != mode:
             return label + "当前没有运行" + mode + "。"
         if closing and "off" not in (attrs.get("hvac_modes") or []):

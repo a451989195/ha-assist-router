@@ -17,6 +17,30 @@ def light_name(label):
     return name + "灯" if name.endswith("浴霸") else name
 
 
+DEVICE_TERMS = {
+    "light": {"灯带": ("灯条",), "吊灯": ("悬挂灯",), "壁灯": ("墙灯",)},
+    "fan": {"风扇": ("电扇",)},
+    "cover": {"窗帘": ("帘子",), "纱帘": ("纱窗帘",), "布帘": ("布窗帘",)},
+    "climate": {"空调": ("冷气",)},
+}
+
+
+def device_aliases(name, domain, area=""):
+    base = name
+    if domain == "climate" and base.endswith("空调空调"):
+        base = base.removesuffix("空调")
+    if domain == "cover":
+        base = base.removesuffix("窗帘电机").removesuffix("晾衣架")
+    if domain == "fan" and base.endswith("风扇灯风扇"):
+        base = base.removesuffix("风扇")
+    aliases = {base} - {name, ""}
+    for suffix, alternatives in DEVICE_TERMS.get(domain, {}).items():
+        if base.endswith(suffix) and len(base) > len(suffix):
+            aliases.update(base.removesuffix(suffix) + alias for alias in alternatives)
+    if domain == "fan" and area and base.endswith("风扇灯"):
+        aliases.update((area + "风扇", area + "电扇"))
+    return aliases
+
 # Only short, public queries qualify for opt-in automatic search.
 PUBLIC = re.compile(
     r"(?:今天|今日|现在|最新|最近|实时)?(?:黄金|金价|国际金价|油价|汇率|新闻|科技新闻|财经新闻)"
@@ -165,7 +189,7 @@ def clear_light_request(text, lights, items, previous=None):
     ):
         return None
     # Include exposed names even if unavailable, so a duplicate cannot silently win.
-    labels = {eid: {name} for eid, name in lights.items()}
+    labels = {eid: {name, *device_aliases(name, "light")} for eid, name in lights.items()}
     for item in items:
         if item.eid in labels:
             labels[item.eid].add(names(item.label))
