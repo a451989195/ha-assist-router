@@ -114,6 +114,8 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(kwargs["allow_redirects"])
             self.assertFalse(kwargs["json"]["store"])
             self.assertEqual(kwargs["json"]["text"], {"format": {"type": "json_object"}})
+            self.assertEqual(kwargs["json"]["input"][0]["role"], "developer")
+            self.assertIn("JSON", kwargs["json"]["input"][0]["content"])
             self.assertNotIn("tools", kwargs["json"])
             response.json.return_value["output"].insert(0, {
                 "type": "web_search_call", "status": "completed"

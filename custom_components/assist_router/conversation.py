@@ -119,8 +119,7 @@ class Router(conversation.ConversationEntity):
             body = dict(
                 model="gpt-6-luna",
                 reasoning={"effort": "none"},
-                instructions=system,
-                input=messages,
+                input=[dict(role="developer", content=system), *messages],
                 max_output_tokens=500,
                 store=False,
             )
@@ -149,7 +148,22 @@ class Router(conversation.ConversationEntity):
                 allow_redirects=False,
             ) as response:
                 if response.status != 200:
-                    _LOGGER.warning("Assist model %s HTTP %d", mode, response.status)
+                    detail = ""
+                    if use_openai:
+                        try:
+                            error = (await response.json()).get("error", {})
+                            safe_fields = (
+                                error.get("code"),
+                                error.get("param"),
+                                error.get("type"),
+                            )
+                            detail = " ".join(
+                                field for field in safe_fields
+                                if isinstance(field, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", field)
+                            )
+                        except (ValueError, AttributeError, ClientError):
+                            pass
+                    _LOGGER.warning("Assist model %s HTTP %d %s", mode, response.status, detail)
                     return None
                 data = await response.json()
         if use_openai:
