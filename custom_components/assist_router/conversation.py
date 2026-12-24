@@ -28,7 +28,7 @@ from .semantic import (
     forecast,
     search_allowed,
 )
-from .rules import PRIVATE, RESTRICTED, ROOM, clean, names, route, clear_light_request
+from .rules import PRIVATE, RESTRICTED, ROOM, clean, names, light_name, route, clear_light_request
 from .proposals import CHAT, PLAN, catalog, conflict, question, validate
 
 
@@ -43,6 +43,13 @@ BATH_DEVICE_FIRST = re.compile(
     r"(?:请把|帮我把|把|请)?" + BATH_DEVICE + r"(?:要)?" + BATH_ACTION + BATH_MODE
 )
 BATH_NAME_ONLY = re.compile(BATH_DEVICE)
+BATH_ON = ("打开", "开启", "启动", "开")
+BATH_OFF = ("关闭", "关掉", "停止", "关")
+
+
+def bath_name(label):
+    name = names(label)
+    return "主卫浴霸" if name in ("主谓浴霸", "主位浴霸") else name
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -237,23 +244,42 @@ class Router(conversation.ConversationEntity):
                 return reply("已结束对话。")
 
         text = clean(u.text)
+        bath_light = None
         if not (PRIVATE.search(text) or RESTRICTED.search(text)):
+            bath = None
             if match := BATH_ACTION_FIRST.fullmatch(text):
-                action, label, mode = match.groups()
-                return reply(await self.execute_bath_mode(action, label, mode, u.context), continuous)
-            if match := BATH_DEVICE_FIRST.fullmatch(text):
+                bath = match.groups()
+            elif match := BATH_DEVICE_FIRST.fullmatch(text):
                 label, action, mode = match.groups()
-                return reply(await self.execute_bath_mode(action, label, mode, u.context), continuous)
-            if match := BATH_NAME_ONLY.fullmatch(text):
-                return reply(await self.execute_bath_mode("", match[1], "", u.context), continuous)
+                bath = action, label, mode
+            elif match := BATH_NAME_ONLY.fullmatch(text):
+                bath = "", match[1], ""
+            if bath:
+                action, label, mode = bath
+                if mode in ("灯", "灯光", "照明", "照明灯"):
+                    if action not in BATH_ON + BATH_OFF:
+                        return reply("请说明要打开还是关闭浴霸灯？", continuous)
+                    bath_light = "off" if action in BATH_OFF else "on", bath_name(label) + "灯"
+                else:
+                    return reply(await self.execute_bath_mode(action, label, mode, u.context), continuous)
 
         lights = {
-            s.entity_id: names(s.name)
+            s.entity_id: light_name(s.name)
             for s in self.hass.states.async_all("light")
             if async_should_expose(self.hass, "conversation", s.entity_id)
         }
         explicit = None
-        if model_first:
+        if bath_light:
+            action, label = bath_light
+            matches = [eid for eid, name in lights.items() if name == label]
+            if len(matches) != 1:
+                return reply("未找到唯一且已向语音助手开放的" + label + "。")
+            target = matches[0]
+            last = None
+            history = []
+            if model_first and not self.options.get("direct_lights"):
+                action = "bath_light_confirm"
+        elif model_first:
             explicit = None if independent else clear_light_request(u.text, lights, [])
             if explicit:
                 # A named instruction starts its own device context, even during confirmation.
@@ -324,6 +350,19 @@ class Router(conversation.ConversationEntity):
                         dict(role="assistant", content=answer),
                     ]
                 )[-2 * turns :]
+
+            if action == "bath_light_confirm":
+                user = await self.hass.auth.async_get_user(u.context.user_id) if u.context.user_id else None
+                op = bath_light[0]
+                item = next(
+                    (i for i in catalog(self.hass, user) if i.eid == target and op in i.info["actions"]),
+                    None,
+                )
+                if item is None:
+                    return reply("灯当前不可用或账号无权操作。")
+                prompt = question(item, op)
+                self.remember(key, history=record(prompt), pending=(monotonic() + 45, item, op))
+                return reply(prompt, True)
 
             confirmed = None
             direct = False
@@ -844,10 +883,8 @@ class Router(conversation.ConversationEntity):
             return reply("服务暂时不可用，请查看状态再试。")
 
     async def execute_bath_mode(self, action, label, mode, context):
-        label = names(label)
-        if label in ("主谓浴霸", "主位浴霸"):
-            label = "主卫浴霸"
-        closing = action in ("关闭", "关掉", "停止", "关")
+        label = bath_name(label)
+        closing = action in BATH_OFF
         user = await self.hass.auth.async_get_user(context.user_id) if context.user_id else None
         if not user or not user.is_active:
             return "当前账号无权操作浴霸。"

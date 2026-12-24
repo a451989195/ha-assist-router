@@ -190,6 +190,44 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hass.services.async_call.await_count, 5)
         self.r.model.assert_not_called()
 
+    async def test_bath_light_does_not_target_same_named_climate(self):
+        self.r.options.update(model_first=True, direct_lights=True)
+        hass = self.r.hass
+        light = NS(name="主卫浴霸", entity_id="light.bath", state="on",
+                   attributes={}, last_updated=0)
+        bath = NS(name="主卫浴霸", entity_id="climate.bath", state="auto",
+                  attributes={"preset_modes": ["换气"], "preset_mode": "换气"},
+                  last_updated=0)
+        hass.states.async_all.side_effect = lambda domain: [light] if domain == "light" else [bath]
+        hass.states.get.side_effect = {light.entity_id: light, bath.entity_id: bath}.get
+
+        async def apply(domain, service, data, **kwargs):
+            self.assertEqual((domain, data["entity_id"]), ("light", light.entity_id))
+            light.state = service.removeprefix("turn_")
+            light.last_updated += 1
+
+        self.call.side_effect = apply
+        await self.say("关闭主位浴霸灯。")
+        self.assertEqual((light.state, bath.state, bath.attributes["preset_mode"]),
+                         ("off", "auto", "换气"))
+        intent.IntentResponse().async_set_speech.assert_called_with("主卫浴霸灯已关闭")
+        await self.say("主卫浴霸打开照明。")
+        self.assertEqual(light.state, "on")
+        self.r.options["direct_lights"] = False
+        await self.say("关闭主卫浴霸灯。")
+        self.assertEqual(light.state, "on")
+        intent.IntentResponse().async_set_speech.assert_called_with(
+            "要关闭主卫浴霸灯吗？请在45秒内说确认或取消。"
+        )
+        await self.say("确认")
+        self.assertEqual(light.state, "off")
+        hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False
+        self.r.options["direct_lights"] = True
+        await self.say("打开主卫浴霸灯")
+        self.assertEqual(light.state, "off")
+        self.assertEqual(self.call.await_count, 3)
+        self.r.model.assert_not_called()
+
     async def test_check(self):
         await self.say("书房台灯有点刺眼，帮我调一下")
         self.call.assert_not_called()

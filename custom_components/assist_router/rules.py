@@ -12,6 +12,11 @@ def names(label):
     return clean(label).replace("的", "")
 
 
+def light_name(label):
+    name = names(label)
+    return name + "灯" if name.endswith("浴霸") else name
+
+
 # Only short, public queries qualify for opt-in automatic search.
 PUBLIC = re.compile(
     r"(?:今天|今日|现在|最新|最近|实时)?(?:黄金|金价|国际金价|油价|汇率|新闻|科技新闻|财经新闻)"

@@ -7,7 +7,7 @@ from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.helpers import area_registry, device_registry, entity_registry
 
-from .rules import PRIVATE, RESTRICTED, ROOM, names
+from .rules import PRIVATE, RESTRICTED, ROOM, light_name, names
 
 CHAT = """简洁中文回答，适合语音。只返回 JSON。普通问题返回 {"kind":"answer","text":"回答"}。
 涉及家庭实际设备、状态、调节需求、口语暗示、疑似语音错字或承接设备追问，返回 {"kind":"devices"}。
@@ -61,7 +61,7 @@ def catalog(hass, user):
                 continue
             if domain in ("light", "fan") and s.state not in ("on", "off"):
                 continue
-            name = names(s.name)
+            name = light_name(s.name) if domain == "light" else names(s.name)
             entry = entities.async_get(eid)
             area_id = entry.area_id if entry else None
             if not area_id and entry and entry.device_id:
