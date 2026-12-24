@@ -66,9 +66,20 @@ class Router(conversation.ConversationEntity):
         return ["zh"]
 
     async def model(self, text, mode, history):
-        source = provider(self.hass)
-        if source is None or source.entry_id != self.options["source"]:
-            return None
+        use_openai = self.options.get("use_openai", False)
+        if use_openai:
+            sources = [
+                entry
+                for entry in self.hass.config_entries.async_entries("openai_conversation")
+                if entry.disabled_by is None and entry.data.get("api_key")
+            ]
+            if len(sources) != 1:
+                return None
+            source = sources[0]
+        else:
+            source = provider(self.hass)
+            if source is None or source.entry_id != self.options["source"]:
+                return None
         system = (
             "简洁中文回答，适合语音。你无设备控制和实时家庭数据权限，不能声称操作成功。"
         )
@@ -101,23 +112,38 @@ class Router(conversation.ConversationEntity):
             )
             if self.options.get("model_first"):
                 system += f"当前本地日期{self.local_now().date()}。行情必须说清交易品种、报价日期、币种和单位，休市时注明最近交易日，无法核实就明确说明，禁止猜测。"
-        body = dict(
-            model="deepseek-flash",
-            thinking={"type": "disabled"},
-            messages=[
-                dict(role="system", content=system),
-                *history,
-                dict(role="user", content=text),
-            ],
-            max_tokens=500,
-        )
-        if mode in ("chat", "plan", "dispatch", "autonomous"):
-            body["response_format"] = {"type": "json_object"}
-        if mode == "search":
-            body["tools"] = [{"type": "deepseek_web_search"}]
+        json_mode = mode in ("chat", "plan", "dispatch", "autonomous")
+        messages = [*history, dict(role="user", content=text)]
+        if use_openai:
+            url = "https://api.openai.com/v1/responses"
+            body = dict(
+                model="gpt-6-luna",
+                reasoning={"effort": "none"},
+                instructions=system,
+                input=messages,
+                max_output_tokens=500,
+                store=False,
+            )
+            if json_mode:
+                body["text"] = {"format": {"type": "json_object"}}
+            if mode == "search":
+                body["tools"] = [{"type": "web_search"}]
+                body["tool_choice"] = "required"
+        else:
+            url = "https://api.deepseek.com/chat/completions"
+            body = dict(
+                model="deepseek-flash",
+                thinking={"type": "disabled"},
+                messages=[dict(role="system", content=system), *messages],
+                max_tokens=500,
+            )
+            if json_mode:
+                body["response_format"] = {"type": "json_object"}
+            if mode == "search":
+                body["tools"] = [{"type": "deepseek_web_search"}]
         async with asyncio.timeout(24):
             async with async_get_clientsession(self.hass).post(
-                "https://api.deepseek.com/chat/completions",
+                url,
                 json=body,
                 headers={"Authorization": "Bearer " + source.data["api_key"]},
                 allow_redirects=False,
@@ -126,13 +152,26 @@ class Router(conversation.ConversationEntity):
                     _LOGGER.warning("Assist model %s HTTP %d", mode, response.status)
                     return None
                 data = await response.json()
-        if mode == "search" and not data.get("usage", {}).get(
-            "server_tool_use", {}
-        ).get("tool_search"):
+        if use_openai:
+            output = data.get("output", [])
+            searched = any(
+                item.get("type") == "web_search_call" and item.get("status") == "completed"
+                for item in output
+            )
+            answer = "".join(
+                part["text"]
+                for item in output
+                if item.get("type") == "message" and item.get("role") == "assistant"
+                for part in item.get("content", [])
+                if part.get("type") == "output_text"
+            )
+        else:
+            searched = data.get("usage", {}).get("server_tool_use", {}).get("tool_search")
+            answer = data["choices"][0]["message"]["content"]
+        if mode == "search" and not searched:
             return "本次未确认搜索成功，请换个具体问题。"
-        answer = data["choices"][0]["message"]["content"]
-        if mode in ("chat", "plan", "dispatch", "autonomous"):
-            if not isinstance(answer, str):
+        if json_mode:
+            if not isinstance(answer, str) or not answer.strip():
                 return None
             decision = json.loads(answer)
             return decision if isinstance(decision, dict) else None

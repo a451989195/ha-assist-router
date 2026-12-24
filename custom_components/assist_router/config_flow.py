@@ -51,6 +51,7 @@ class RouterOptions(OptionsFlow):
                         "auto_search",
                         "streaming",
                         "model_first",
+                        "use_openai",
                         "continuous",
                         "direct_lights",
                         "autonomous",

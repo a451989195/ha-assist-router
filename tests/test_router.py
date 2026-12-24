@@ -1,7 +1,7 @@
 """Isolated fake HA. No network or devices."""
 
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from types import SimpleNamespace as NS
 import sys
 
@@ -91,6 +91,35 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             all(c.args[1] in ("plan", "chat") for c in self.r.model.await_args_list)
         )
         self.assertEqual(route("打开台灯", {"a": "台灯", "b": "台灯"})[0], "ask")
+
+    async def test_openai_router_uses_existing_key_and_parses_text(self):
+        self.r.options["use_openai"] = True
+        self.r.hass.config_entries.async_entries.return_value = [
+            NS(disabled_by=None, data={"api_key": "fixture-key"})
+        ]
+        response = NS(status=200, json=AsyncMock(return_value={
+            "output": [{"type": "message", "role": "assistant", "content": [
+                {"type": "output_text", "text": '{"kind":"answer","text":"你好"}'}
+            ]}]
+        }))
+        session = MagicMock()
+        session.post.return_value.__aenter__.return_value = response
+        with patch("custom_components.assist_router.conversation.async_get_clientsession", return_value=session):
+            self.assertEqual(await Router.model(self.r, "你好", "chat", []), {
+                "kind": "answer", "text": "你好"
+            })
+            args, kwargs = session.post.call_args
+            self.assertEqual(args, ("https://api.openai.com/v1/responses",))
+            self.assertEqual(kwargs["headers"]["Authorization"], "Bearer fixture-key")
+            self.assertFalse(kwargs["allow_redirects"])
+            self.assertFalse(kwargs["json"]["store"])
+            self.assertEqual(kwargs["json"]["text"], {"format": {"type": "json_object"}})
+            self.assertNotIn("tools", kwargs["json"])
+            response.json.return_value["output"].insert(0, {
+                "type": "web_search_call", "status": "completed"
+            })
+            self.assertIn("你好", await Router.model(self.r, "公开天气", "search", []))
+            self.assertEqual(session.post.call_args.kwargs["json"]["tools"], [{"type": "web_search"}])
 
     async def test_restricted_devices_scope(self):
         for label in ("门锁", "开门", "监控", "摄像头", "路由器", "防火墙"):
