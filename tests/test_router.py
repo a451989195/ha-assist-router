@@ -133,14 +133,18 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await self.say("关闭主卫浴霸换气")
         self.assertEqual(bath.state, "auto")
         self.assertEqual(hass.services.async_call.await_count, 2)
-        await self.say("关闭主卫浴霸")
+        await self.say("主卫浴霸关闭干燥")
+        self.assertEqual(bath.state, "off")
+        await self.say("主卫浴霸打开换气功能")
+        self.assertEqual(bath.state, "auto")
+        await self.say("主谓浴霸关闭换气。")
         self.assertEqual(bath.state, "off")
         await self.say("开启公卫浴霸换气")
         await self.say("打开主卫浴霸制冷")
         await self.say("打开主卫浴霸换气并开门锁")
         hass.auth.async_get_user.return_value.permissions.check_entity.return_value = False
         await self.say("打开主卫浴霸换气")
-        self.assertEqual(hass.services.async_call.await_count, 3)
+        self.assertEqual(hass.services.async_call.await_count, 5)
         self.r.model.assert_not_called()
 
     async def test_check(self):

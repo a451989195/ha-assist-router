@@ -35,10 +35,11 @@ from .proposals import CHAT, PLAN, catalog, conflict, question, validate
 _LOGGER = logging.getLogger(__name__)
 MODEL_TURNS = 20
 MODEL_IDLE_SECONDS = 15 * 60
-BATH_COMMAND = re.compile(
-    r"(?:请帮我|帮我|请)?(打开|开启|启动|切换到|设为|关闭|关掉|停止)"
-    r"([㐀-鿿]*?浴霸)([㐀-鿿A-Za-z]*?)(?:功能|模式)?"
-)
+BATH_ACTION = r"(打开|开启|启动|切换到|设为|关闭|关掉|停止|开|关)"
+BATH_DEVICE = r"([\u3400-\u9fff]*?浴霸)"
+BATH_MODE = r"([\u3400-\u9fffA-Za-z]*?)(?:功能|模式)?"
+BATH_ACTION_FIRST = re.compile(r"(?:请帮我|帮我|请)?" + BATH_ACTION + BATH_DEVICE + BATH_MODE)
+BATH_DEVICE_FIRST = re.compile(r"(?:请把|帮我把|把|请)?" + BATH_DEVICE + BATH_ACTION + BATH_MODE)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -180,9 +181,13 @@ class Router(conversation.ConversationEntity):
                 return reply("已结束对话。")
 
         text = clean(u.text)
-        if match := BATH_COMMAND.fullmatch(text):
-            if not (PRIVATE.search(text) or RESTRICTED.search(text)):
-                return reply(await self.execute_bath_mode(match, u.context), continuous)
+        if not (PRIVATE.search(text) or RESTRICTED.search(text)):
+            if match := BATH_ACTION_FIRST.fullmatch(text):
+                action, label, mode = match.groups()
+                return reply(await self.execute_bath_mode(action, label, mode, u.context), continuous)
+            if match := BATH_DEVICE_FIRST.fullmatch(text):
+                label, action, mode = match.groups()
+                return reply(await self.execute_bath_mode(action, label, mode, u.context), continuous)
 
         lights = {
             s.entity_id: names(s.name)
@@ -780,16 +785,18 @@ class Router(conversation.ConversationEntity):
                 )
             return reply("服务暂时不可用，请查看状态再试。")
 
-    async def execute_bath_mode(self, match, context):
-        action, label, mode = match.groups()
-        closing = action in ("关闭", "关掉", "停止")
+    async def execute_bath_mode(self, action, label, mode, context):
+        label = names(label)
+        if label == "主谓浴霸":
+            label = "主卫浴霸"
+        closing = action in ("关闭", "关掉", "停止", "关")
         user = await self.hass.auth.async_get_user(context.user_id) if context.user_id else None
         if not user or not user.is_active:
             return "当前账号无权操作浴霸。"
         candidates = [
             state
             for state in self.hass.states.async_all("climate")
-            if names(state.name) == names(label)
+            if names(state.name) == label
             and async_should_expose(self.hass, "conversation", state.entity_id)
             and user.permissions.check_entity(state.entity_id, POLICY_READ)
             and user.permissions.check_entity(state.entity_id, POLICY_CONTROL)
