@@ -463,6 +463,11 @@ class AssistLake extends HTMLElement{
  state(i){return this.h.states[this.cfg.entities[i]]}
  attr(i){return this.state(i)?.attributes||{}}
  ok(i){return !!this.state(i)&&!['unavailable','unknown'].includes(this.state(i).state)}
+ canDim(i){
+   const modes=this.attr(i).supported_color_modes;
+   return i>=10&&i<10+fixtures.length&&Array.isArray(modes)&&
+     modes.some(mode=>['brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white'].includes(mode));
+ }
  allLightsOff(){return fixtures.every((_,i)=>this.state(i+10)?.state==='off')}
  name(i){return esc(this.cfg.labels?.[i]||this.attr(i).friendly_name||'设备')}
  battery(i){return this.ok(i)?pct(Number(this.state(i).state)):'—'}
@@ -484,7 +489,7 @@ class AssistLake extends HTMLElement{
        const turnOn=i===0?this.allLightsOff():this.state(i).state!=='on';
        service=turnOn?'turn_on':'turn_off';
      }
-     else if(a==='set'&&i>=10&&i<14&&valid(v)&&v>=0&&v<=100){
+     else if(a==='set'&&this.canDim(i)&&valid(v)&&v>=0&&v<=100){
        service=v?'turn_on':'turn_off';if(v)data.brightness_pct=v;
      }
    }else if(domain==='cover'){
@@ -534,11 +539,11 @@ class AssistLake extends HTMLElement{
    return '<div class="panel weather">'+btn(6,'info',head,'天气详情',true,'weatherhead')+(ok?'<div class="hourly" tabindex="0" aria-label="逐小时预报">'+(hours||'暂无逐小时预报')+'</div>'+chart(this.daily)+source:'<div>天气暂不可用</div>')+'</div>';
  }
  light(i){
-   const on=this.state(i)?.state==='on',dim=i<14,ok=this.ok(i),level=on?this.attr(i).brightness:0;
+   const on=this.state(i)?.state==='on',dim=this.canDim(i),ok=this.ok(i),level=on?this.attr(i).brightness:0;
    const v=valid(level)?Math.round(level/2.55):null;
    const text=!ok?'不可用':on?dim&&v!==null?'亮度 '+pct(v):'已开启':'已关闭';
    const name=this.name(i);
-   return `<div class="panel ${on?'on ':''}${dim?'dim':''}">${btn(i,'toggle',sym(fixtures[i-10])+'<div class="caption">'+name+'<span class="sub">'+text+'</span></div>',name,ok,'tile')}${dim?slider(i,name+'亮度',v||0,ok&&(v!==null||!on)):''}</div>`;
+   return `<div class="panel ${on?'on ':''}${dim?'dim':''}">${btn(i,'toggle',sym(fixtures[i-10])+'<div class="caption">'+name+'<span class="sub">'+text+'</span></div>',name,ok,'tile')}${dim?slider(i,name+'亮度',v??0,ok):''}</div>`;
  }
  ac(i){
    const a=this.attr(i),ok=this.ok(i),state=this.state(i)?.state,active=ok&&state!=='off',name=this.name(i);
