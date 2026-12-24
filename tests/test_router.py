@@ -18,7 +18,7 @@ for module in (
 sys.modules["homeassistant.components"].conversation.ConversationEntity = object
 sys.modules["homeassistant.components"].conversation.ConversationResult = NS
 sys.modules["homeassistant.exceptions"].HomeAssistantError = RuntimeError
-from custom_components.assist_router.conversation import Router, conversation
+from custom_components.assist_router.conversation import Router, conversation, intent
 from custom_components.assist_router.rules import RESTRICTED, route
 
 
@@ -139,6 +139,18 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bath.state, "auto")
         await self.say("主谓浴霸关闭换气。")
         self.assertEqual(bath.state, "off")
+        await self.say("开启主位浴霸。")
+        intent.IntentResponse().async_set_speech.assert_called_with(
+            "主卫浴霸要开哪个模式？可选换气、干燥、AI恒温暖。"
+        )
+        await self.say("主谓浴霸要开。")
+        intent.IntentResponse().async_set_speech.assert_called_with(
+            "主卫浴霸要开哪个模式？可选换气、干燥、AI恒温暖。"
+        )
+        await self.say("主谓浴霸。")
+        intent.IntentResponse().async_set_speech.assert_called_with(
+            "要关闭主卫浴霸，还是打开哪个模式？"
+        )
         await self.say("开启公卫浴霸换气")
         await self.say("打开主卫浴霸制冷")
         await self.say("打开主卫浴霸换气并开门锁")

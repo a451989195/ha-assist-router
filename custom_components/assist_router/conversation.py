@@ -39,7 +39,10 @@ BATH_ACTION = r"(打开|开启|启动|切换到|设为|关闭|关掉|停止|开|
 BATH_DEVICE = r"([\u3400-\u9fff]*?浴霸)"
 BATH_MODE = r"([\u3400-\u9fffA-Za-z]*?)(?:功能|模式)?"
 BATH_ACTION_FIRST = re.compile(r"(?:请帮我|帮我|请)?" + BATH_ACTION + BATH_DEVICE + BATH_MODE)
-BATH_DEVICE_FIRST = re.compile(r"(?:请把|帮我把|把|请)?" + BATH_DEVICE + BATH_ACTION + BATH_MODE)
+BATH_DEVICE_FIRST = re.compile(
+    r"(?:请把|帮我把|把|请)?" + BATH_DEVICE + r"(?:要)?" + BATH_ACTION + BATH_MODE
+)
+BATH_NAME_ONLY = re.compile(BATH_DEVICE)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -188,6 +191,8 @@ class Router(conversation.ConversationEntity):
             if match := BATH_DEVICE_FIRST.fullmatch(text):
                 label, action, mode = match.groups()
                 return reply(await self.execute_bath_mode(action, label, mode, u.context), continuous)
+            if match := BATH_NAME_ONLY.fullmatch(text):
+                return reply(await self.execute_bath_mode("", match[1], "", u.context), continuous)
 
         lights = {
             s.entity_id: names(s.name)
@@ -787,7 +792,7 @@ class Router(conversation.ConversationEntity):
 
     async def execute_bath_mode(self, action, label, mode, context):
         label = names(label)
-        if label == "主谓浴霸":
+        if label in ("主谓浴霸", "主位浴霸"):
             label = "主卫浴霸"
         closing = action in ("关闭", "关掉", "停止", "关")
         user = await self.hass.auth.async_get_user(context.user_id) if context.user_id else None
@@ -808,7 +813,12 @@ class Router(conversation.ConversationEntity):
         if state.state in ("unknown", "unavailable"):
             return label + "当前不可用。"
         modes = attrs.get("preset_modes") or []
-        if (mode and mode not in modes) or (not closing and not mode):
+        if not action:
+            return f"要关闭{label}，还是打开哪个模式？"
+        if not closing and not mode:
+            available = "、".join(value for value in modes if value != "待机")
+            return f"{label}要开哪个模式？" + (f"可选{available}。" if available else "")
+        if mode and mode not in modes:
             return "请说出" + label + "支持的模式。"
         if closing and mode and attrs.get("preset_mode") != mode:
             return label + "当前没有运行" + mode + "。"
