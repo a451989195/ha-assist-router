@@ -403,6 +403,8 @@ const homeStyle = `
 .v4 .sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding:0 2px;min-height:24px;flex-shrink:0}
 .v4 .sec-head h2{margin:0;padding:0;font-size:15.5px;font-weight:640;letter-spacing:-.3px;line-height:1.2}
 .v4 .sec-head .meta{font-size:12px;color:rgba(255,255,255,.84);font-weight:500;margin-left:auto}
+.v4 .sec-head .meta-link{display:inline-flex;align-items:center;gap:3px;height:26px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:580;color:#ffe4be;background:rgba(255,177,90,.16);box-shadow:inset 0 0 0 1px rgba(255,177,90,.28);margin-left:auto;white-space:nowrap}
+.v4 .sec-head .meta-link svg{width:13px;height:13px;opacity:.9}
 .v4 .seg{
   display:inline-flex;align-items:center;padding:2.5px;border-radius:999px;
   background:rgba(16,18,36,.58);box-shadow:var(--edge);-webkit-backdrop-filter:var(--glass);backdrop-filter:var(--glass);
@@ -650,6 +652,12 @@ class AssistLake extends HTMLElement{
      const item=e.target.closest("button[data-act]");
      if(item){
        if(item.dataset.act==='weather-modal'){this.openWeatherSheet();return}
+       if(item.dataset.act==='lights-nav'){
+         if(/^\/[\w-]+\/[\w-]+$/.test(this.cfg?.lights||'')){
+           history.pushState(null,'',this.cfg.lights);
+           window.dispatchEvent(new Event('location-changed'));
+         }return;
+       }
        this.run(Number(item.dataset.i),item.dataset.act);
      }
    });
@@ -998,7 +1006,7 @@ class AssistLake extends HTMLElement{
        </div>
        <div class="col col-right">
          <section class="sec-block grow sec-lights" aria-label="全屋照明">
-           <div class="sec-head"><h2>全屋照明</h2><span class="meta">${count} / ${fixtures.length} 开启</span></div>
+           <div class="sec-head"><h2>全屋照明</h2>${/^\/[\w-]+\/[\w-]+$/.test(this.cfg.lights||'')?`<button type="button" class="meta-link" data-i="0" data-act="lights-nav" aria-label="打开全屋单灯控制">${count} / ${fixtures.length} 开启${icon('chev')}</button>`:`<span class="meta">${count} / ${fixtures.length} 开启</span>`}</div>
            <div class="light-grid">${fixtures.map((_,i)=>this.light(i+10)).join('')}</div>
          </section>
          <section class="sec-block sec-curtains" aria-label="窗帘与晾衣">
@@ -1188,3 +1196,255 @@ class AssistLakeEnergy extends HTMLElement {
  getCardSize(){return 8}
 }
 if(!customElements.get('assist-lake-energy'))customElements.define('assist-lake-energy',AssistLakeEnergy);
+
+// Per-room single-light dashboard (isolated from AssistLakeEnergy).
+const lightsStyle = `
+#view.l-view{background:#151931 url(/assist_router/lake.jpg?v=3.4.0) center/cover no-repeat;overflow-x:hidden;overflow-y:auto}
+#view.l-view::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:linear-gradient(180deg,rgba(14,18,40,.54) 0%,rgba(14,18,40,.18) 32%,rgba(12,14,30,.46) 100%)}
+#screen.l-screen{
+  position:relative;z-index:1;left:auto;top:auto;width:100%;max-width:1480px;
+  height:auto;min-height:100%;margin:0 auto;transform:none;background:none;overflow:visible;
+  padding:14px 20px max(26px,env(safe-area-inset-bottom));
+  --tile:rgba(16,18,36,.58);--edge:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.10);
+  --shadow:0 8px 24px rgba(8,8,24,.22);--glass:blur(16px) saturate(132%);
+  --sub:rgba(255,255,255,.76);--muted:rgba(255,255,255,.52);--track:rgba(255,255,255,.22);
+  --on:#fff8f0f6;--onInk:#3c271d;--onMuted:#826553;--radius:18px;
+}
+#screen.l-screen::before{display:none}
+.l-screen header{height:auto;min-height:44px;margin-bottom:12px;gap:10px}
+.l-title{display:flex;align-items:center;gap:9px;text-shadow:0 2px 10px rgba(15,12,34,.35);white-space:nowrap}
+.l-title svg{width:27px;height:27px;color:#ffd08a}
+.l-title h1{font-size:26px;font-weight:670;letter-spacing:-.7px;white-space:nowrap}
+.l-count{height:25px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(255,177,90,.20);color:#ffdba5;box-shadow:inset 0 0 0 1px rgba(255,177,90,.32);display:inline-flex;align-items:center}
+.l-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.l-btn{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 13px;border-radius:999px;font-size:13px;font-weight:600;white-space:nowrap;background:rgba(22,19,44,.58);box-shadow:var(--edge);-webkit-backdrop-filter:var(--glass);backdrop-filter:var(--glass)}
+.l-btn.home{background:var(--on);color:var(--onInk);box-shadow:0 4px 14px rgba(10,10,25,.24)}
+.l-btn.home svg{color:#c9731e}
+.l-btn.off-all{background:rgba(255,177,90,.18);color:#ffe0b2}
+.l-btn svg{width:16px;height:16px}
+.l-filter-wrap{position:sticky;top:6px;z-index:12;margin:0 -2px 14px;padding:5px;border-radius:16px;background:rgba(19,17,38,.84);box-shadow:var(--edge),0 8px 22px rgba(0,0,0,.32);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+.l-filters{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
+.l-filters::-webkit-scrollbar{display:none}
+.l-chip{display:inline-flex;align-items:center;gap:5px;height:33px;padding:0 12px;border-radius:11px;font-size:12.5px;font-weight:560;color:rgba(255,255,255,.82);white-space:nowrap;flex-shrink:0;background:rgba(255,255,255,.06)}
+.l-chip .dot{width:6px;height:6px;border-radius:50%;background:#ffae42;box-shadow:0 0 7px #ffae42}
+.l-chip .num{font-size:11px;opacity:.78}
+.l-chip.active{background:var(--on);color:var(--onInk);font-weight:650}
+.l-chip.active .num{opacity:.85;color:var(--onMuted)}
+.l-chip.lit-tab{background:rgba(255,168,76,.16);color:#ffdfb0;box-shadow:inset 0 0 0 1px rgba(255,177,90,.28)}
+.l-chip.lit-tab.active{background:#ffb15a;color:#2f1d0d;box-shadow:none}
+.l-sections{display:flex;flex-direction:column;gap:16px}
+.l-sec{display:flex;flex-direction:column;gap:8px}
+.l-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px}
+.l-head h2{margin:0;padding:0;font-size:15.5px;font-weight:640;line-height:1.25;display:flex;align-items:center;gap:7px}
+.l-head .stat{font-size:12px;font-weight:500;color:var(--sub)}
+.l-area-off{height:27px;padding:0 11px;border-radius:999px;font-size:11.5px;font-weight:580;background:rgba(255,177,90,.18);color:#ffe0b2;box-shadow:inset 0 0 0 1px rgba(255,177,90,.30)}
+.l-area-off:disabled{background:rgba(255,255,255,.07);color:var(--muted);box-shadow:none}
+.l-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
+.l-card{height:74px;position:relative;overflow:hidden}
+.l-card.unavail{background:rgba(16,18,36,.34);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);border:1px dashed rgba(255,255,255,.16)}
+.l-card.unavail .sym{opacity:.45}
+.l-card.unavail .caption{opacity:.62}
+.l-card.unavail .sub{color:rgba(255,255,255,.42)}
+.l-tile{display:flex;align-items:center;gap:9px;width:100%;height:calc(100% - 18px);padding:9px 11px 0;text-align:left;min-width:0}
+.l-card.no-dim .l-tile,.l-card.unavail .l-tile{height:100%;padding-bottom:9px}
+.l-screen .sym{width:32px;height:32px}
+.l-screen .sym .ico{width:19px;height:19px}
+.l-txt{min-width:0;flex:1}
+.l-screen .caption{font-size:13.5px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.l-screen .sub{font-size:11.5px;margin-top:2px}
+.l-card .level{left:11px;right:11px;bottom:9px;height:4px}
+.l-card .slide{height:24px;padding:0 11px}
+.l-empty{padding:38px 20px;text-align:center;border-radius:20px;background:var(--tile);box-shadow:var(--edge);color:var(--sub);font-size:14px}
+.l-empty strong{display:block;font-size:17px;color:#fff;margin-bottom:6px}
+.l-screen .hint{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:30}
+.l-tablet .l-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+#screen.l-screen.l-phone{padding:11px 12px max(24px,env(safe-area-inset-bottom))}
+.l-phone header{margin-bottom:10px}
+.l-phone .l-title{gap:7px}
+.l-phone .l-title h1{font-size:21px}
+.l-phone .l-title svg{width:22px;height:22px}
+.l-phone .l-count{display:none}
+.l-phone .l-actions{gap:6px}
+.l-phone .l-btn{height:34px;padding:0 10px;font-size:12.5px}
+.l-phone .l-filter-wrap{padding:4px;margin:0 0 12px}
+.l-phone .l-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;overflow:visible}
+.l-phone .l-chip{height:31px;padding:0 4px;justify-content:center;font-size:12px;gap:3px;min-width:0}
+.l-phone .l-chip .num{font-size:10.5px}
+.l-phone .l-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.l-phone .l-card{height:72px}
+.l-phone .l-card:not(.on) .slide{pointer-events:none}
+.l-phone .l-tile{padding:8px 9px 0;gap:7px}
+.l-phone .sym{width:29px;height:29px}
+.l-phone .sym .ico{width:17px;height:17px}
+.l-phone .caption{font-size:13px}
+`;
+
+class AssistLakeLights extends HTMLElement{
+ constructor(){
+   super();
+   this.attachShadow({mode:'open'}).innerHTML='<style>'+style+lightsStyle+'</style><div id="view" class="l-view"><div id="screen" class="b l-screen"><div id="content"></div><div class="hint" role="status"></div></div></div>';
+   this.screen=this.shadowRoot.querySelector('#screen');
+   this.content=this.shadowRoot.querySelector('#content');
+   this.hintEl=this.shadowRoot.querySelector('.hint');
+   this.view=this.screen.parentElement;
+   this.filter='all';this.pending=new Set();this.watched=[];
+   this.resize=()=>this.fitLakeViewport();
+   this.observer=new ResizeObserver(this.resize);
+   this.visibility=new IntersectionObserver(this.resize,{threshold:[0,1]});
+   this.screen.addEventListener('click',e=>{
+     const btn=e.target.closest('button');
+     if(!btn)return;
+     const d=btn.dataset;
+     if(d.homeNav){
+       if(/^\/[\w-]+\/[\w-]+$/.test(this.cfg?.home||'')){
+         history.pushState(null,'',this.cfg.home);
+         window.dispatchEvent(new Event('location-changed'));
+       }return;
+     }
+     if(d.filter){this.filter=d.filter;this.render();return}
+     if(d.areaOff){this.turnOffArea(d.areaOff);return}
+     if(d.allOff){this.turnOffAll();return}
+     if(d.eid){this.toggleLight(d.eid);return}
+   });
+   this.screen.addEventListener('input',e=>{
+     if(!e.target.matches('.slide'))return;
+     this.drag=true;
+     const val=Number(e.target.value);
+     e.target.previousElementSibling.firstChild.style.width=val+'%';
+     const sub=e.target.parentElement.querySelector('.sub');
+     if(sub)sub.textContent=val?'亮度 '+val+'%':'已关闭';
+   });
+   this.screen.addEventListener('change',e=>{
+     if(!e.target.matches('.slide'))return;
+     this.drag=false;
+     this.setBrightness(e.target.dataset.eid,Number(e.target.value));
+   });
+   this.screen.addEventListener('pointerup',()=>{setTimeout(()=>{if(this.drag){this.drag=false;this.render()}},100)});
+   this.screen.addEventListener('pointercancel',()=>{if(this.drag){this.drag=false;this.render()}});
+   this.screen.addEventListener('contextmenu',e=>{
+     const tile=e.target.closest('button[data-eid]');
+     if(tile){e.preventDefault();this.dispatchEvent(new CustomEvent('hass-more-info',{bubbles:true,composed:true,detail:{entityId:tile.dataset.eid}}))}
+   });
+ }
+ setConfig(cfg){
+   if(!Array.isArray(cfg.areas)||!cfg.areas.length||!cfg.areas.every(a=>a&&typeof a.id==='string'&&typeof a.name==='string'&&Array.isArray(a.lights)&&a.lights.every(l=>l&&typeof l.entity==='string'&&l.entity.startsWith('light.'))))throw Error('单灯页面配置不完整');
+   this.cfg=cfg;
+   this.filter=cfg.default_filter==='lit'?'lit':'all';
+   const ids=[];
+   cfg.areas.forEach(a=>a.lights.forEach(l=>ids.push(l.entity)));
+   this.watched=[...new Set(ids)];
+   this.render();
+ }
+ set hass(h){
+   const prev=this.h;this.h=h;
+   if(!this.cfg)return;
+   if(!prev||this.watched.some(id=>prev.states[id]!==h.states[id]))this.render();
+ }
+ connectedCallback(){
+   this.visibility.observe(this.view);this.observer.observe(this.view);window.addEventListener('resize',this.resize);
+   window.visualViewport?.addEventListener('resize',this.resize);
+   this.fitLakeViewport();this.render();
+ }
+ disconnectedCallback(){
+   this.visibility.disconnect();this.observer.disconnect();window.removeEventListener('resize',this.resize);
+   window.visualViewport?.removeEventListener('resize',this.resize);
+ }
+ fitLakeViewport(){
+   const rect=this.view.getBoundingClientRect();
+   const w=this.view.clientWidth;
+   if(!w)return;
+   const viewport=window.visualViewport;
+   const height=viewport?.scale===1?viewport.height:window.innerHeight;
+   this.view.style.height=Math.max(180,Math.floor(height-Math.max(0,rect.top)))+'px';
+   let cls='b l-screen';
+   if(w<640)cls+=' l-phone';
+   else if(w<1200)cls+=' l-tablet';
+   this.screen.className=cls;
+ }
+ st(id){return this.h?.states?.[id]}
+ ok(id){const s=this.st(id);return !!s&&!['unavailable','unknown'].includes(s.state)}
+ canDim(id){
+   const m=this.st(id)?.attributes?.supported_color_modes;
+   return Array.isArray(m)&&m.some(x=>['brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white'].includes(x));
+ }
+ showHint(msg){
+   this.hintEl.textContent=msg;clearTimeout(this._ht);
+   this._ht=setTimeout(()=>{this.hintEl.textContent=''},3500);
+ }
+ async toggleLight(id){
+   if(!this.ok(id)||this.pending.has(id))return;
+   const service=this.st(id).state==='on'?'turn_off':'turn_on';
+   this.pending.add(id);
+   try{await this.h.callService('light',service,{entity_id:id})}
+   catch{this.showHint('操作未确认，请检查灯具状态')}
+   finally{this.pending.delete(id)}
+ }
+ async setBrightness(id,val){
+   if(!this.ok(id)||!this.canDim(id)||!valid(val)||val<0||val>100||this.pending.has(id))return;
+   const service=val?'turn_on':'turn_off';
+   const data={entity_id:id};if(val)data.brightness_pct=val;
+   this.pending.add(id);
+   try{await this.h.callService('light',service,data)}
+   catch{this.showHint('调光未确认，请检查灯具状态')}
+   finally{this.pending.delete(id);this.render()}
+ }
+ async turnOffIds(ids){
+   const targets=ids.filter(id=>this.st(id)?.state==='on');
+   if(!targets.length||this.pending.has('__batch'))return;
+   this.pending.add('__batch');
+   try{await this.h.callService('light','turn_off',{entity_id:targets})}
+   catch{this.showHint('批量关灯未确认，请检查灯具状态')}
+   finally{this.pending.delete('__batch')}
+ }
+ turnOffArea(areaId){
+   const a=this.cfg.areas.find(x=>x.id===areaId);
+   if(a)this.turnOffIds(a.lights.map(l=>l.entity));
+ }
+ turnOffAll(){this.turnOffIds(this.watched)}
+ render(){
+   if(!this.isConnected||!this.cfg||!this.h||this.drag)return;
+   const total=this.watched.length;
+   const totalOn=this.watched.filter(id=>this.st(id)?.state==='on').length;
+   const chips=[
+     `<button type="button" class="l-chip lit-tab ${this.filter==='lit'?'active':''}" data-filter="lit">${totalOn?'<i class="dot"></i>':''}亮着 <span class="num">${totalOn}</span></button>`,
+     `<button type="button" class="l-chip ${this.filter==='all'?'active':''}" data-filter="all">全部 <span class="num">${total}</span></button>`,
+     ...this.cfg.areas.map(a=>{
+       const on=a.lights.filter(l=>this.st(l.entity)?.state==='on').length;
+       return `<button type="button" class="l-chip ${this.filter===a.id?'active':''}" data-filter="${esc(a.id)}">${on?'<i class="dot"></i>':''}${esc(a.name)}${on?' <span class="num">'+on+'</span>':''}</button>`;
+     })
+   ].join('');
+   const visible=this.cfg.areas
+     .filter(a=>this.filter==='all'||this.filter==='lit'||a.id===this.filter)
+     .map(a=>({...a,items:a.lights.filter(l=>this.filter!=='lit'||this.st(l.entity)?.state==='on')}))
+     .filter(a=>a.items.length>0);
+   const body=visible.length?visible.map(a=>{
+     const onCnt=a.lights.filter(l=>this.st(l.entity)?.state==='on').length;
+     const cards=a.items.map(l=>{
+       const s=this.st(l.entity),ok=this.ok(l.entity),on=ok&&s.state==='on',dim=ok&&this.canDim(l.entity);
+       const br=on?s.attributes?.brightness:0,v=valid(br)?Math.round(br/2.55):null;
+       const name=esc(l.name||s?.attributes?.friendly_name||l.entity);
+       const ico=symbols[l.icon]?l.icon:'bulb';
+       const sub=!ok?'已断电 / 离线':on?dim&&v!==null?'亮度 '+pct(v):'已开启':'已关闭';
+       return `<div class="panel l-card ${on?'on ':''}${!ok?'unavail ':''}${!dim?'no-dim':''}">
+         <button type="button" class="l-tile" data-eid="${esc(l.entity)}" aria-pressed="${on}" ${ok?'':'disabled'}>
+           ${sym(ico)}<div class="l-txt"><div class="caption">${name}</div><span class="sub">${sub}</span></div>
+         </button>
+         ${dim?`<div class="level"><i style="width:${on?(v??100):0}%"></i></div><input class="slide" type="range" min="0" max="100" value="${on?(v??100):0}" data-eid="${esc(l.entity)}" aria-label="${name}亮度">`:''}
+       </div>`;
+     }).join('');
+     return `<section class="l-sec"><div class="l-head"><h2>${esc(a.full_name||a.name)} <span class="stat">${onCnt} / ${a.lights.length} 亮着</span></h2><button type="button" class="l-area-off" data-area-off="${esc(a.id)}" ${onCnt?'':'disabled'}>本区全关</button></div><div class="l-grid">${cards}</div></section>`;
+   }).join(''):`<div class="l-empty"><strong>全屋单灯已全部关闭</strong>当前没有亮着的灯，点上方「全部」或区域标签可随时开启。</div>`;
+   this.content.innerHTML=`
+     <header>
+       <div class="l-title">${icon('bulb')}<h1>全屋单灯</h1><span class="l-count">${totalOn} 盏亮着</span></div>
+       <div class="l-actions">
+         ${totalOn?`<button type="button" class="l-btn off-all" data-all-off="1">${icon('power')}全关</button>`:''}
+         ${/^\/[\w-]+\/[\w-]+$/.test(this.cfg.home||'')?`<button type="button" class="l-btn home" data-home-nav="1">${icon('home')}返回首页</button>`:''}
+       </div>
+     </header>
+     <div class="l-filter-wrap"><div class="l-filters">${chips}</div></div>
+     <div class="l-sections">${body}</div>`;
+ }
+ getCardSize(){return 8}
+}
+if(!customElements.get('assist-lake-lights'))customElements.define('assist-lake-lights',AssistLakeLights);
