@@ -25,6 +25,10 @@
 
 能耗页可选用 `custom:assist-lake-energy` 单卡面板，与首页共用落日湖墙纸和玻璃卡片风格。配置 `home` 返回路径、`month_day` 自然月日号实体、四项 `meters`（`name`、`daily`、`weekly`、`monthly`、`color`、`unit` 和 `kind`，类型可选 home、ev、gas）及两项 `plots`（`title`、月累计实体列表 `totals`、原生 HA 统计图配置 `graph`）。宽屏四卡同排，窄屏两列。每卡显示单日、近七日和本月累计。没有近七日实体的燃气表可用 `statistic` 指定按北京时间日结的 HA 长期统计 ID，按抄表日计算连续七天，缺日时显示 —。旧版三卡配置仍可使用。图表随日号切换本月范围，月首无日读数时显示等待提示。配置及统计数据均由当前 HA 会话提供。
 
+## v3.6.1 修复地暖实体注册表 `Mapping` 兼容
+
+- 修复 HA Core 2026.11 运行时 `entity_registry.entities` 为 `EntityRegistryItems`（`Mapping` 非原生 `dict`）导致 4 区地暖独立设定 `number` 与负载实体未关联的问题，并增加实体 ID 前缀兜底。
+
 ## v3.6.0 全设备语义能力目录与模糊口语直控
 
 - 新增集成选项「模糊口语与日常家电免确认直控」（`fuzzy_direct`，在自主模式开启时生效）：

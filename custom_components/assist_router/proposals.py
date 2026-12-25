@@ -1,5 +1,6 @@
 """Transient Assist candidates. Only HA can map a proposal to a device."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import re
 
@@ -71,24 +72,33 @@ def _is_floor_heating(eid, name):
     return "地暖" in name or "hdmwk" in eid
 
 
-def _find_floor_entities(hass, entities, climate_entry):
-    if not climate_entry or not getattr(climate_entry, "device_id", None):
-        return None, None
-    dev_id = climate_entry.device_id
+def _find_floor_entities(hass, entities, climate_entry, climate_eid=""):
     num_state = None
     load_state = None
+    dev_id = getattr(climate_entry, "device_id", None) if climate_entry else None
     all_entries = getattr(entities, "entities", None)
-    iterable = all_entries.values() if isinstance(all_entries, dict) else ()
-    for ent in iterable:
-        if getattr(ent, "device_id", None) != dev_id or getattr(ent, "disabled_by", None):
-            continue
-        eeid = getattr(ent, "entity_id", "")
-        if eeid.startswith("number.") and "floor_heating" in eeid:
-            st = hass.states.get(eeid)
+    iterable = all_entries.values() if isinstance(all_entries, Mapping) else ()
+    if dev_id:
+        for ent in iterable:
+            if getattr(ent, "device_id", None) != dev_id or getattr(ent, "disabled_by", None):
+                continue
+            eeid = getattr(ent, "entity_id", "")
+            if eeid.startswith("number.") and "floor_heating" in eeid:
+                st = hass.states.get(eeid)
+                if st and st.state not in ("unknown", "unavailable"):
+                    num_state = st
+            elif eeid.startswith("binary_sensor.") and "status" in eeid:
+                st = hass.states.get(eeid)
+                if st and st.state not in ("unknown", "unavailable"):
+                    load_state = st
+    if (not num_state or not load_state) and climate_eid.startswith("climate."):
+        base = climate_eid.removeprefix("climate.")
+        if not num_state:
+            st = hass.states.get(f"number.{base}_floor_heating_p_7_1")
             if st and st.state not in ("unknown", "unavailable"):
                 num_state = st
-        elif eeid.startswith("binary_sensor.") and "status" in eeid:
-            st = hass.states.get(eeid)
+        if not load_state:
+            st = hass.states.get(f"binary_sensor.{base}_status_p_4_16")
             if st and st.state not in ("unknown", "unavailable"):
                 load_state = st
     return num_state, load_state
@@ -177,7 +187,7 @@ def catalog(hass, user, extended=False):
                 continue
 
             if extended and domain == "climate" and _is_floor_heating(eid, name):
-                num_state, load_state = _find_floor_entities(hass, entities, entry)
+                num_state, load_state = _find_floor_entities(hass, entities, entry, eid)
                 target_eid = num_state.entity_id if num_state else eid
                 if target_eid in seen_floor_numbers:
                     continue

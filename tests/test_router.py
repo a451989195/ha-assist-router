@@ -1888,11 +1888,13 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         ]
         hass.states.get.side_effect = states.get
 
-        ent_map = {
+        from collections import UserDict
+
+        ent_map = UserDict({
             fh_clim.entity_id: NS(entity_id=fh_clim.entity_id, device_id="dev_fh1", area_id=None, aliases=[], disabled_by=None),
             fh_num.entity_id: NS(entity_id=fh_num.entity_id, device_id="dev_fh1", area_id=None, aliases=[], disabled_by=None),
             fh_load.entity_id: NS(entity_id=fh_load.entity_id, device_id="dev_fh1", area_id=None, aliases=[], disabled_by=None),
-        }
+        })
         ent_reg = MagicMock(entities=ent_map)
         ent_reg.async_get.side_effect = ent_map.get
         dev_reg = MagicMock()
