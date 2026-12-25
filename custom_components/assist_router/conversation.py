@@ -28,7 +28,18 @@ from .semantic import (
     forecast,
     search_allowed,
 )
-from .rules import PRIVATE, RESTRICTED, ROOM, clean, names, light_name, route, clear_light_request
+from .rules import (
+    PRIVATE,
+    RESTRICTED,
+    ROOM,
+    clean,
+    names,
+    light_name,
+    route,
+    clear_light_request,
+    clear_light_status_request,
+    is_time_query,
+)
 from .proposals import (
     CHAT,
     FLOOR_MAX_TEMP,
@@ -333,12 +344,23 @@ class Router(conversation.ConversationEntity):
                     if bath_reply is not None:
                         return reply(bath_reply, continuous)
 
+        def record(answer):
+            turns = MODEL_TURNS if model_first else 10
+            return (
+                history
+                + [
+                    dict(role="user", content=u.text),
+                    dict(role="assistant", content=answer),
+                ]
+            )[-2 * turns :]
+
         lights = {
             s.entity_id: light_name(s.name)
             for s in self.hass.states.async_all("light")
             if async_should_expose(self.hass, "conversation", s.entity_id)
         }
         explicit = None
+        fast_path = None
         if bath_light:
             action, label = bath_light
             matches = [eid for eid, name in lights.items() if name == label]
@@ -364,6 +386,114 @@ class Router(conversation.ConversationEntity):
                     last = None
             if PRIVATE.search(text) or RESTRICTED.search(text):
                 return reply("该请求涉及受限设备或私人信息，未提交给模型。")
+            if (
+                independent
+                and self.options.get("direct_lights", False)
+                and not pending
+                and not bath_pending
+                and not clarifying
+                and not autonomous.NO_WRITE.search(text)
+            ):
+                if is_time_query(u.text):
+                    current_dt = self.local_now()
+                    weekday = "一二三四五六日"[current_dt.weekday()]
+                    if "几" in text and "点" not in text and "时间" not in text:
+                        answer = f"今天是{current_dt.year}年{current_dt.month}月{current_dt.day}日，星期{weekday}。"
+                    else:
+                        answer = f"现在是{current_dt.hour}点{current_dt.minute:02d}分。"
+                    self.remember(key, history=record(answer))
+                    _LOGGER.debug("Assist fast_path=time")
+                    return reply(answer, continuous)
+                if lights and u.context.user_id and re.search(r"灯|亮|暗", text):
+                    fp_user = await self.hass.auth.async_get_user(u.context.user_id)
+                    fp_items = catalog(self.hass, fp_user, extended=True)
+                    status_eid = clear_light_status_request(u.text, lights, fp_items)
+                    if status_eid:
+                        st_item = next(
+                            (
+                                i
+                                for i in fp_items
+                                if i.eid == status_eid
+                                and i.info["domain"] == "light"
+                                and not i.info.get("whole_home")
+                            ),
+                            None,
+                        )
+                        if (
+                            st_item is not None
+                            and sum(
+                                i.label == st_item.label and i.info["domain"] == "light"
+                                for i in fp_items
+                            )
+                            == 1
+                        ):
+                            answer = self.format_status(st_item)
+                            self.remember(key, history=record(answer))
+                            _LOGGER.debug("Assist fast_path=light_status")
+                            return reply(answer, continuous)
+                    recent = now - (deadline - MODEL_IDLE_SECONDS) <= 45
+                    prev_item = (
+                        next(
+                            (
+                                i
+                                for i in fp_items
+                                if i.eid == last[0]
+                                and i.updated == last[2]
+                                and i.info["domain"] == "light"
+                            ),
+                            None,
+                        )
+                        if (last and recent)
+                        else None
+                    )
+                    previous = prev_item.eid if prev_item else None
+                    fp_match = clear_light_request(
+                        u.text, lights, fp_items, previous=previous
+                    )
+                    if fp_match:
+                        fp_op, fp_eid = fp_match
+                        fp_item = next(
+                            (
+                                i
+                                for i in fp_items
+                                if i.eid == fp_eid
+                                and i.info["domain"] == "light"
+                                and not i.info.get("whole_home")
+                            ),
+                            None,
+                        )
+                        needed_action = "level" if isinstance(fp_op, int) else fp_op
+                        is_followup = bool(
+                            prev_item
+                            and fp_eid == prev_item.eid
+                            and re.fullmatch(r"再(?:调)?[亮暗]一?点儿?[吧啊呀]?", text)
+                        )
+                        if (
+                            fp_item is not None
+                            and needed_action in fp_item.info["actions"]
+                            and sum(
+                                i.label == fp_item.label and i.info["domain"] == "light"
+                                for i in fp_items
+                            )
+                            == 1
+                            and conflict(names(u.text), fp_item, fp_op) is None
+                            and (
+                                not is_followup
+                                or (
+                                    prev_item is not None
+                                    and fp_item.eid == prev_item.eid
+                                    and fp_item.updated == prev_item.updated
+                                )
+                            )
+                        ):
+                            if not is_followup:
+                                history = []
+                                room = None
+                                if last and (
+                                    last[0] != fp_eid or last[2] != fp_item.updated
+                                ):
+                                    last = None
+                            fast_path = (fp_item, fp_op, fp_eid)
             action, target = "chat", u.text
         else:
             action, target = route(
@@ -414,16 +544,6 @@ class Router(conversation.ConversationEntity):
                     await self.model(target, "search", []) or "暂时没有取得有效回答。"
                 )
 
-            def record(answer):
-                turns = MODEL_TURNS if model_first else 10
-                return (
-                    history
-                    + [
-                        dict(role="user", content=u.text),
-                        dict(role="assistant", content=answer),
-                    ]
-                )[-2 * turns :]
-
             if action == "bath_light_confirm":
                 user = await self.hass.auth.async_get_user(u.context.user_id) if u.context.user_id else None
                 op = bath_light[0]
@@ -441,7 +561,11 @@ class Router(conversation.ConversationEntity):
             direct = False
             restore = False
             # A single ASR result can repeat the same confirmation twice.
-            if re.fullmatch(
+            if fast_path is not None:
+                confirmed, action, target = fast_path
+                direct = True
+                _LOGGER.debug("Assist fast_path=light_control")
+            elif re.fullmatch(
                 r"好|(确认|是的|可以|好的|确定)(?:[。！!，,.]*\1)?", clean(u.text)
             ):
                 if not pending or pending[0] <= now:
@@ -553,11 +677,18 @@ class Router(conversation.ConversationEntity):
                 contextual = decision.get("context", False) and not pending
                 if not contextual:
                     history = []
+                target_items = items if contextual else autonomous.filter_by_room(u.text, items)
+                if len(target_items) != len(items):
+                    _LOGGER.debug(
+                        "Assist catalog_prefilter kept=%d total=%d",
+                        len(target_items),
+                        len(items),
+                    )
                 recent = now - (deadline - MODEL_IDLE_SECONDS) <= 45
                 choice = await autonomous.decide(
                     self,
                     u.text,
-                    items,
+                    target_items,
                     history[-4:] if contextual else [],
                     last if contextual and recent else None,
                 )

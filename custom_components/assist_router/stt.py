@@ -20,6 +20,7 @@ def failure_reason(error):
         "Initial silence": "initial_silence",
         "Empty final transcript": "empty_transcript",
         "Invalid ASR response": "invalid_response",
+        "Provider error": "provider_error",
     }.get(str(error), type(error).__name__)
 
 
@@ -55,7 +56,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     int(metadata.sample_rate or 16000),
                 )
             except (
-                streaming.api.DoubaoError,
+                streaming.StreamError,
                 ClientError,
                 TimeoutError,
                 OSError,

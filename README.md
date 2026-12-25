@@ -25,6 +25,12 @@
 
 能耗页可选用 `custom:assist-lake-energy` 单卡面板，与首页共用落日湖墙纸和玻璃卡片风格。配置 `home` 返回路径、`month_day` 自然月日号实体、四项 `meters`（`name`、`daily`、`weekly`、`monthly`、`color`、`unit` 和 `kind`，类型可选 home、ev、gas）及两项 `plots`（`title`、月累计实体列表 `totals`、原生 HA 统计图配置 `graph`）。宽屏四卡同排，窄屏两列。每卡显示单日、近七日和本月累计。没有近七日实体的燃气表可用 `statistic` 指定按北京时间日结的 HA 长期统计 ID，按抄表日计算连续七天，缺日时显示 —。旧版三卡配置仍可使用。图表随日号切换本月范围，月首无日读数时显示等待提示。配置及统计数据均由当前 HA 会话提供。
 
+## v3.7.0 高频灯控 0 LLM 快路径、房间级目录预过滤与 ASR 协议解耦
+
+- **高频明确灯控 0 LLM 本地快路径**：在 `model_first + autonomous + direct_lights` 模式下，无待确认/澄清状态且无否定/假设词时，对时间/日期查询、明确单灯状态查询、明确单灯/灯组开关与开灯态调光及 45 秒内状态未变的「再亮/暗一点」跳过两次模型直接本地执行，模糊口语、生活感受、双设备联动、全屋灯组及天气/搜索/闲聊继续走大模型。
+- **房间级目录预过滤**：在 `contextual=False` 且原话唯一命中单个房间时，优先仅向模型发送该房间设备与全屋全局组，降低输入体积并减少跨房误匹配；0 命中、多房间、跨设备多动作、同音词或泛指卫浴自动回退全量目录。
+- **流式 ASR 协议解耦与脱敏诊断日志**：将 Doubao V3 二进制帧编解码内聚到 `streaming.py` 内部维护，解除对 `doubao_speech.api._asr_*` 私有方法的依赖（仅复用密钥与 `resource_id`），并记录不含文本与隐私的识别诊断指标（总音频字节、是否检测到非静音、WS 建连耗时、末包到结果耗时）。
+
 ## v3.6.2 修复手机与各端吸顶导航栏抖动与嵌套双滚动
 
 - 将 `custom:assist-lake` 竖屏/手机端、`custom:assist-lake-lights` 全端与 `custom:assist-lake-energy` 统一改为原生文档滚动，移除内层 `overflow-y: auto` 与 `IntersectionObserver`/`visualViewport.resize`/定时器反复改写高度导致的嵌套双滚动及顶栏抖动；平板横屏与桌面首页（`≥960px`）保留纯 CSS 单屏自适应零滚动布局。

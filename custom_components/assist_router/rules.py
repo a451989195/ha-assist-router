@@ -239,13 +239,24 @@ def route(text, lights, previous=None, room=None, auto_search=False):
     return "chat", text
 
 
-def clear_light_request(text, lights, items, previous=None):
-    """Independently match an explicit, single-light request to a unique name."""
-    s = clean(text)
-    if re.search(
-        r"不要|别|不|否|如果|假如|还是|或者|然后|除了|全屋|所有|全部|[?？]", s
-    ):
-        return None
+TIME_QUERY = re.compile(
+    r"(?:请问|麻烦问一下|帮我看看)?(?:现在|目前)?(?:几点(?:了|钟|钟了|呢)?|什么时间(?:了|呢)?)"
+    r"|(?:请问)?今天(?:是)?(?:几月几号|几号|星期几|周几|礼拜几)(?:了|呢)?"
+    r"|(?:请问)?今天几月几号(?:星期几|周几|礼拜几)(?:了|呢)?"
+)
+LIGHT_STATUS_QUERY = re.compile(
+    r"^(?:请问|麻烦|帮我|请)?(?:现在|目前|这会儿)?(?:查一下|查下|看看|看下)?"
+    r"(.+?)"
+    r"(?:现在|目前|这会儿)?"
+    r"(?:(?:开着|开了|关着|关了|亮着|灭着|是开的|是关的|在开着|在关着)(?:吗|没|没有)"
+    r"|(?:的)?状态(?:怎么样|如何|是什么)?|有没有(?:开|关|亮|灭)|开没开|关没关)[？?]?$"
+)
+LIGHT_BLOCKED_REQUEST = re.compile(
+    r"不要|别|不|否|如果|假如|假设|要是|还是|或者|然后|除了|全屋|所有|全部|取消|请勿|禁止"
+)
+
+
+def _light_candidates(lights, items):
     # Include exposed names even if unavailable, so a duplicate cannot silently win.
     labels = {eid: {name, *device_aliases(name, "light")} for eid, name in lights.items()}
     for item in items:
@@ -272,6 +283,38 @@ def clear_light_request(text, lights, items, previous=None):
                     and len(value) >= 2
                 ):
                     candidates.setdefault(value, set()).add(eid)
+    return candidates
+
+
+def is_time_query(text):
+    s = clean(text).rstrip("？?")
+    return bool(s and TIME_QUERY.fullmatch(s))
+
+
+def clear_light_status_request(text, lights, items):
+    """Independently match an explicit, single-light status query to a unique name."""
+    s = clean(text)
+    if (
+        not s
+        or LIGHT_BLOCKED_REQUEST.search(s)
+        or re.search(r"[，,]|和|跟|与|以及", s)
+    ):
+        return None
+    match = LIGHT_STATUS_QUERY.fullmatch(s)
+    if not match:
+        return None
+    candidates = _light_candidates(lights, items)
+    label = names(match[1])
+    matches = candidates.get(label, set())
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def clear_light_request(text, lights, items, previous=None):
+    """Independently match an explicit, single-light request to a unique name."""
+    s = clean(text)
+    if LIGHT_BLOCKED_REQUEST.search(s) or re.search(r"[?？]", s):
+        return None
+    candidates = _light_candidates(lights, items)
     # route() is only a cross-check. A model proposal still has to agree.
     op, label = route(s, {name: name for name in candidates})
     if (

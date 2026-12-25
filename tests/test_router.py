@@ -1354,22 +1354,26 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.auto(dict(index=0, action="down"))
         await self.say("书房的台灯给我弄暗点")
         self.assertEqual(self.s.attributes["brightness"], 94)
-        self.auto(dict(index=0, action="down"), context=True)
+        calls_before = self.r.model.await_count
         await self.say("再暗一点")
+        self.assertEqual(self.r.model.await_count, calls_before)
+        self.assertEqual(self.s.attributes["brightness"], 68)
+        self.auto(dict(index=0, action="down"), context=True)
+        await self.say("再柔和点")
         data = json.loads(self.r.model.await_args.args[0])
         self.assertTrue(data["devices"][0]["previous"])
-        self.assertEqual(len(data["history"]), 2)
-        self.assertEqual(self.s.attributes["brightness"], 68)
+        self.assertEqual(len(data["history"]), 4)
+        self.assertEqual(self.s.attributes["brightness"], 42)
         self.auto(dict(index=0, action="off"), kind="confirm")
         await self.say("这灯是不是该关了")
-        self.assertEqual(self.call.await_count, 2)
+        self.assertEqual(self.call.await_count, 3)
         self.auto(dict(index=0, action="off"))
         await self.say("把书房的台灯熄掉吧")
         data = json.loads(self.r.model.await_args.args[0])
         self.assertEqual(data["history"], [])
         self.assertNotIn("previous", data["devices"][0])
         await self.say("确认")
-        self.assertEqual(self.call.await_count, 3)
+        self.assertEqual(self.call.await_count, 4)
 
     async def test_auto_invalid(self):
         for row in (
@@ -1416,9 +1420,13 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await self.say("书房台灯关掉，主卧打开")
         self.assertEqual((self.s.state, other.state), ("off", "on"))
         self.assertEqual(self.call.await_count, 2)
-        self.auto(dict(index=1, action="off"))
+        calls_before = self.r.model.await_count
         await self.say("关闭主卧灯")
         self.assertEqual(other.state, "off")
+        self.assertEqual(self.r.model.await_count, calls_before)
+        self.auto(dict(index=0, action="on"))
+        await self.say("把主卧灯亮起来吧")
+        self.assertEqual(other.state, "on")
         self.assertNotIn("书房台灯关掉", self.r.model.await_args.args[0])
 
     async def test_auto_clarify_and_status(self):
@@ -1940,84 +1948,427 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("heat", items[by_eid[ac.entity_id]].info["actions"])
             self.assertEqual(items[by_eid[whole.entity_id]].info["actions"], ["status", "off"])
 
+            def auto_model(target_specs, context=False):
+                async def _mock(text, mode, history):
+                    import json
+
+                    if mode == "dispatch":
+                        return {"kind": "devices", "context": context}
+                    payload = json.loads(text)
+                    devices = payload["devices"]
+                    actions = []
+                    for dev_name, extra in target_specs:
+                        idx = next(i for i, d in enumerate(devices) if d["name"] == dev_name)
+                        actions.append({"index": idx, **extra})
+                    return {"kind": "execute", "actions": actions}
+
+                return _mock
+
             # 1) Off light + fuzzy "太暗了" -> auto turn on with comfortable brightness
-            self.r.model.side_effect = [
-                {"kind": "devices", "context": False},
-                {"kind": "execute", "actions": [{"index": by_eid[lamp.entity_id], "action": "up"}]},
-            ]
+            self.r.model.side_effect = auto_model([("书房灯", {"action": "up"})])
             await self.say("书房太暗了", "c1")
             self.assertEqual(lamp.state, "on")
             self.assertEqual(lamp.attributes.get("brightness"), 153)
 
-            # 2) Bath heater fuzzy scene ("洗完澡有点湿") -> direct preset without regex
-            self.r.model.side_effect = [
-                {"kind": "devices", "context": False},
-                {"kind": "execute", "actions": [{"index": by_eid[bath.entity_id], "action": "preset", "value": "干燥"}]},
-            ]
+            # 2) Bath heater fuzzy scene ("洗完澡有点湿") -> direct preset without regex (room-filtered!)
+            self.r.model.side_effect = auto_model([("主卫浴霸", {"action": "preset", "value": "干燥"})])
             await self.say("主卫洗完澡有点湿", "c2")
             self.assertEqual(bath.attributes["preset_mode"], "干燥")
 
             # 3) Floor heating small step (+2°C) -> direct number.set_value (24°C)
-            self.r.model.side_effect = [
-                {"kind": "devices", "context": False},
-                {"kind": "execute", "actions": [{"index": by_eid[fh_num.entity_id], "action": "temp_up", "delta": 2}]},
-            ]
+            self.r.model.side_effect = auto_model([("客厅地暖", {"action": "temp_up", "delta": 2})])
             await self.say("客厅有点冷暖和两度", "c3")
             self.assertEqual(fh_num.state, "24")
 
             # 4) Floor heating large jump (>4°C, 24->18) -> requires confirmation
-            self.r.model.side_effect = [
-                {"kind": "devices", "context": False},
-                {"kind": "execute", "actions": [{"index": by_eid[fh_num.entity_id], "action": "temp", "value": 18}]},
-            ]
+            self.r.model.side_effect = auto_model([("客厅地暖", {"action": "temp", "value": 18})])
             await self.say("客厅地暖降到18度", "c4")
             self.assertEqual(fh_num.state, "24")
             await self.say("确认", "c4")
             self.assertEqual(fh_num.state, "18")
 
             # 5) Coffee machine turn on -> requires confirmation; turn off -> direct
-            self.r.model.side_effect = [
-                {"kind": "devices", "context": False},
-                {"kind": "execute", "actions": [{"index": by_eid[coffee.entity_id], "action": "on"}]},
-            ]
+            self.r.model.side_effect = auto_model([("咖啡机", {"action": "on"})])
             await self.say("帮我泡杯咖啡", "c5")
             self.assertEqual(coffee.state, "off")
             await self.say("确认", "c5")
             self.assertEqual(coffee.state, "on")
-            self.r.model.side_effect = [
-                {"kind": "devices", "context": False},
-                {"kind": "execute", "actions": [{"index": by_eid[coffee.entity_id], "action": "off"}]},
-            ]
+            self.r.model.side_effect = auto_model([("咖啡机", {"action": "off"})])
             await self.say("咖啡机不用了", "c6")
             self.assertEqual(coffee.state, "off")
 
             # 6) Whole home light off -> always requires confirmation
-            self.r.model.side_effect = [
-                {"kind": "devices", "context": False},
-                {"kind": "execute", "actions": [{"index": by_eid[whole.entity_id], "action": "off"}]},
-            ]
+            self.r.model.side_effect = auto_model([("全屋灯组", {"action": "off"})])
             await self.say("把家里所有灯都关了吧", "c7")
             self.assertEqual(whole.state, "on")
 
             # 7) Cross-domain 2-action combo: turn off lamp + lower airer
-            self.r.model.side_effect = [
-                {"kind": "devices", "context": False},
-                {
-                    "kind": "execute",
-                    "actions": [
-                        {"index": by_eid[lamp.entity_id], "action": "off"},
-                        {"index": by_eid[airer.entity_id], "action": "close"},
-                    ],
-                },
-            ]
+            self.r.model.side_effect = auto_model([
+                ("书房灯", {"action": "off"}),
+                ("晾衣机", {"action": "close"}),
+            ])
             await self.say("关书房灯顺便把晾衣架降下来", "c8")
             self.assertEqual(lamp.state, "off")
             self.assertEqual(airer.state, "closed")
 
             # 8) Colloquial bath phrase hitting regex with unknown mode falls through to model
-            self.r.model.side_effect = [
-                {"kind": "devices", "context": False},
-                {"kind": "execute", "actions": [{"index": by_eid[bath.entity_id], "action": "preset", "value": "AI恒温暖"}]},
-            ]
+            self.r.model.side_effect = auto_model([("主卫浴霸", {"action": "preset", "value": "AI恒温暖"})])
             await self.say("打开主卫浴霸暖和暖和", "c9")
             self.assertEqual(bath.attributes["preset_mode"], "AI恒温暖")
+
+    async def test_fast_path_0_llm_and_guards(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        self.r.options.update(
+            model_first=True, autonomous=True, direct_lights=True, continuous=True
+        )
+        self.r.hass.config.time_zone = "Asia/Shanghai"
+        self.r.local_now = lambda: datetime(2026, 12, 26, 14, 5, tzinfo=ZoneInfo("Asia/Shanghai"))
+        whole = NS(
+            name="全屋灯组",
+            entity_id="light.whole",
+            state="on",
+            last_updated=0,
+            attributes={"entity_id": [self.s.entity_id]},
+        )
+        other = NS(
+            name="主卧灯组",
+            entity_id="light.primary",
+            state="off",
+            last_updated=0,
+            attributes={"supported_color_modes": ["color_temp"]},
+        )
+        states = {s.entity_id: s for s in (self.s, other, whole)}
+        self.r.hass.states.async_all.side_effect = lambda d: [
+            s for s in states.values() if s.entity_id.startswith(d + ".")
+        ]
+        self.r.hass.states.get.side_effect = states.get
+
+        async def apply(domain, service, data, **kwargs):
+            st = states[data["entity_id"]]
+            st.state = service.removeprefix("turn_")
+            if "brightness" in data:
+                st.attributes["brightness"] = data["brightness"]
+            st.last_updated += 1
+
+        self.call.side_effect = apply
+        self.r.model.reset_mock()
+
+        # Time & date queries -> 0 LLM
+        res_t = await self.say("现在几点了？", "fp")
+        self.assertEqual(res_t.response.async_set_speech.call_args.args[0], "现在是14点05分。")
+        res_d = await self.say("今天星期几", "fp")
+        self.assertIn("2026年12月26日", res_d.response.async_set_speech.call_args.args[0])
+        self.r.model.assert_not_called()
+
+        # Explicit single-light status query -> 0 LLM
+        res_s = await self.say("书房台灯开着吗？", "fp")
+        self.assertIn("开着", res_s.response.async_set_speech.call_args.args[0])
+        self.assertIn("47", res_s.response.async_set_speech.call_args.args[0])
+        res_s2 = await self.say("主卧灯关着吗", "fp")
+        self.assertIn("关着", res_s2.response.async_set_speech.call_args.args[0])
+        self.r.model.assert_not_called()
+
+        # Explicit light control + 45s follow-up -> 0 LLM
+        await self.say("把书房台灯调到50%", "fp")
+        self.assertEqual(self.s.attributes["brightness"], 127)
+        with patch("custom_components.assist_router.conversation.monotonic", return_value=200) as clock:
+            await self.say("打开主卧灯", "fp2")
+            self.assertEqual(other.state, "on")
+            await self.say("再亮一点", "fp2")
+            self.assertEqual(other.attributes.get("brightness"), 204)
+            await self.say("再暗一点", "fp2")
+            self.assertEqual(other.attributes.get("brightness"), 178)
+            self.r.model.assert_not_called()
+
+            # Expired (>45s) follow-up must NOT Fast Path
+            self.r.model.side_effect = [{"kind": "devices", "context": True}, {"kind": "clarify", "text": "哪盏灯？"}]
+            clock.return_value = 246
+            await self.say("再亮一点", "fp2")
+            self.assertEqual(self.r.model.await_count, 2)
+
+        # Guards: negative / hypothetical / whole-home / dual-device / off-dimming / pending / clarifying / direct_lights=False
+        self.r.model.reset_mock()
+        self.r.model.side_effect = lambda *args, **kwargs: {"kind": "answer", "text": "走模型"}
+        for guarded in (
+            "别关书房台灯",
+            "不要打开主卧灯",
+            "如果打开主卧灯",
+            "关闭全屋灯组",
+            "全屋灯开着吗",
+            "书房台灯有点暗",
+            "打开书房台灯，再关主卧灯",
+            "纽约现在几点",
+            "现在几点适合出门吗",
+        ):
+            self.call.reset_mock()
+            await self.say(guarded, "guard_" + guarded)
+            self.call.assert_not_called()
+        self.assertEqual(self.r.model.await_count, 9)
+
+        # Stale state follow-up must NOT Fast Path
+        other.last_updated += 1
+        self.r.model.reset_mock()
+        self.r.model.side_effect = [{"kind": "devices", "context": True}, {"kind": "clarify", "text": "哪个？"}]
+        await self.say("再暗一点", "fp2")
+        self.assertEqual(self.r.model.await_count, 2)
+
+        # Off-light dimming must NOT Fast Path
+        other.state = "off"
+        self.r.model.reset_mock()
+        self.r.model.side_effect = [{"kind": "devices", "context": False}, {"kind": "clarify", "text": "要开吗？"}]
+        await self.say("主卧灯亮一点", "fp_off")
+        self.assertEqual(self.r.model.await_count, 2)
+
+        # Pending confirmation blocks Fast Path
+        self.r.sessions[("mock", None, None, "fp_pend")] = (
+            1e12, None, [], None, False, (1e12, NS(eid="x"), "on")
+        )
+        self.r.model.reset_mock()
+        self.r.model.side_effect = [{"kind": "devices", "context": False}, {"kind": "clarify", "text": "确认？"}]
+        await self.say("打开书房台灯", "fp_pend")
+        self.assertEqual(self.r.model.await_count, 2)
+
+        # Clarifying blocks Fast Path
+        self.r.sessions[("mock", None, None, "fp_clar")] = (
+            1e12, None, [], None, True, None
+        )
+        self.r.model.reset_mock()
+        self.r.model.side_effect = [{"kind": "devices", "context": True}, {"kind": "clarify", "text": "哪盏？"}]
+        await self.say("打开书房台灯", "fp_clar")
+        self.assertEqual(self.r.model.await_count, 2)
+
+        # direct_lights=False disables Fast Path
+        self.r.options["direct_lights"] = False
+        self.r.model.reset_mock()
+        self.r.model.side_effect = [{"kind": "devices", "context": False}, {"kind": "clarify", "text": "哪盏？"}]
+        await self.say("打开书房台灯", "fp_nodirect")
+        self.assertEqual(self.r.model.await_count, 2)
+
+        # Read-only user cannot Fast Path control
+        self.r.options["direct_lights"] = True
+        from homeassistant.auth.permissions.const import POLICY_READ
+
+        self.r.hass.auth.async_get_user.return_value.permissions.check_entity.side_effect = (
+            lambda eid, policy: policy is POLICY_READ
+        )
+        self.call.reset_mock()
+        self.r.model.reset_mock()
+        self.r.model.side_effect = [{"kind": "devices", "context": False}, {"kind": "clarify", "text": "无权限？"}]
+        await self.say("打开书房台灯", "fp_ro")
+        self.call.assert_not_called()
+        self.assertEqual(self.r.model.await_count, 2)
+
+    async def test_room_prefilter_and_fallbacks(self):
+        import json
+        from custom_components.assist_router import autonomous, proposals
+
+        def mk(eid, name, area, domain="light", **extra):
+            info = {"name": name, "area": area, "aliases": [], "domain": domain, "state": "off", "actions": ["status", "on", "off"], **extra}
+            return proposals.Candidate(eid, 0, info)
+
+        items = [
+            mk("light.living", "客厅总灯组", "客厅", default=True),
+            mk("number.living_fh", "客厅地暖", "", domain="floor_heating", actions=["status", "temp"]),
+            mk("light.study", "书房灯", "书房", default=True),
+            mk("light.hall_study", "走廊书房灯", "客厅"),
+            mk("climate.bath1", "主卫浴霸", "主卫", domain="climate", role="bath_heater", actions=["status", "off"]),
+            mk("climate.bath2", "公卫浴霸", "公卫", domain="climate", role="bath_heater", actions=["status", "off"]),
+            mk("light.whole", "全屋灯组", "", whole_home=True, actions=["status", "off"]),
+        ]
+
+        # Single room keeps matching area + extract_room + whole_home only
+        living = [i.info["name"] for i in autonomous.filter_by_room("客厅有点冷", items)]
+        self.assertEqual(set(living), {"客厅总灯组", "客厅地暖", "走廊书房灯", "全屋灯组"})
+
+        # Compound bathroom aliases normalize cleanly
+        mbath = [i.info["name"] for i in autonomous.filter_by_room("主卧卫生间有点湿", items)]
+        self.assertEqual(set(mbath), {"主卫浴霸", "全屋灯组"})
+        gbath = [i.info["name"] for i in autonomous.filter_by_room("客卫有点味", items)]
+        self.assertEqual(set(gbath), {"公卫浴霸", "全屋灯组"})
+
+        # Fallbacks return full catalog
+        for phrase in (
+            "儿童房灯太暗了",  # 0 room hits
+            "主卧灯和客厅灯关了",  # multiple rooms
+            "打开走廊书房灯",  # two room tokens
+            "主谓有点湿",  # homophone
+            "卫生间太暗了",  # generic bathroom
+            "把全屋客厅灯关了",  # whole-home skip
+            "关书房灯顺便把晾衣架降下来",  # multi-action cross-room
+            "关书房灯，降下晾衣架",  # comma + second verb cross-room
+            "太暗了",  # no room
+        ):
+            self.assertEqual(autonomous.filter_by_room(phrase, items), items, phrase)
+
+        # Single action naming a room with a comma pause stays room-filtered
+        self.assertEqual(
+            {i.info["name"] for i in autonomous.filter_by_room("客厅，有点冷", items)},
+            {"客厅总灯组", "客厅地暖", "走廊书房灯", "全屋灯组"},
+        )
+        self.assertEqual(
+            {i.info["name"] for i in autonomous.filter_by_room("打开书房风扇", items)},
+            {"书房灯", "走廊书房灯", "全屋灯组"},
+        )
+
+        # End-to-end: contextual=False pre-filters payload, contextual=True sends full catalog
+        self.r.options.update(model_first=True, autonomous=True, direct_lights=True, fuzzy_direct=True)
+        with patch.object(proposals, "async_should_expose", return_value=True):
+            living_s = NS(name="客厅总灯组", entity_id="light.living", state="off", last_updated=0, attributes={})
+            study_s = NS(name="书房灯", entity_id="light.study", state="off", last_updated=0, attributes={})
+            whole_s = NS(name="全屋灯组", entity_id="light.whole", state="off", last_updated=0, attributes={"entity_id": ["light.living", "light.study"]})
+            all_s = [living_s, study_s, whole_s]
+            self.r.hass.states.async_all.side_effect = lambda d: all_s if d == "light" else []
+            self.r.hass.states.get.side_effect = {s.entity_id: s for s in all_s}.get
+            captured = []
+
+            async def capture(text, mode, history):
+                if mode == "dispatch":
+                    return {"kind": "devices", "context": False}
+                captured.append(json.loads(text)["devices"])
+                return {"kind": "clarify", "text": "哪盏灯？"}
+
+            self.r.model.side_effect = capture
+            await self.say("客厅有点暗", "pf1")
+            self.assertEqual({d["name"] for d in captured[-1]}, {"客厅总灯组", "全屋灯组"})
+
+            async def capture_ctx(text, mode, history):
+                if mode == "dispatch":
+                    return {"kind": "devices", "context": True}
+                captured.append(json.loads(text)["devices"])
+                return {"kind": "clarify", "text": "哪盏灯？"}
+
+            self.r.model.side_effect = capture_ctx
+            await self.say("那书房呢", "pf1")
+            self.assertEqual({d["name"] for d in captured[-1]}, {"客厅总灯组", "书房灯", "全屋灯组"})
+
+    async def test_streaming_self_contained_codec_and_sanitized_logs(self):
+        import asyncio
+        import gzip
+        import json
+        import struct
+        import sys
+        from custom_components.assist_router import streaming
+
+        # Ensure zero import dependency on doubao_speech
+        self.assertNotIn("api", vars(streaming))
+        self.assertTrue(streaming.STT_API_URL.startswith("wss://"))
+
+        # Codec round-trip + truncated frame guards
+        raw_json = json.dumps({"result": {"text": "你好世界"}}).encode()
+        frame = streaming._asr_frame(
+            streaming._asr_header(
+                streaming._ASR_M_FULL_REQ,
+                streaming._ASR_F_LAST,
+                streaming._ASR_S_JSON,
+                streaming._ASR_C_GZIP,
+            ),
+            gzip.compress(raw_json),
+        )
+        self.assertEqual(streaming._asr_parse(frame), ("resp", {"result": {"text": "你好世界"}}, True))
+        err_msg = b"secret provider text"
+        err_frame = streaming._asr_header(streaming._ASR_M_ERROR, 0, 0, 0) + struct.pack(">II", 45000001, len(err_msg)) + err_msg
+        self.assertEqual(streaming._asr_parse(err_frame), ("error", 45000001, "secret provider text"))
+        for bad in (b"", b"\x11", frame[:6], err_frame[:-3]):
+            with self.assertRaises(ValueError):
+                streaming._asr_parse(bad)
+
+        def server_resp(text, last=True):
+            payload = json.dumps({"result": {"text": text}}).encode()
+            return NS(
+                type=2,
+                data=streaming._asr_frame(
+                    streaming._asr_header(2, 2 if last else 0, 1, 0), payload
+                ),
+            )
+
+        fake_aiohttp = NS(WSMsgType=NS(BINARY=2, CLOSE=8))
+        with patch.object(streaming, "aiohttp", fake_aiohttp):
+            # 1) Normal non-silent recognition logs sanitized metrics only
+            session = MagicMock()
+            ws = session.ws_connect.return_value.__aenter__.return_value
+            final_sent = asyncio.Event()
+
+            async def send_bytes(data):
+                if data[1] >> 4 == 2 and (data[1] & 2):
+                    final_sent.set()
+
+            async def receive():
+                await final_sent.wait()
+                return server_resp("隐私语音内容不应出现在日志", True)
+
+            ws.send_bytes = AsyncMock(side_effect=send_bytes)
+            ws.receive = AsyncMock(side_effect=receive)
+
+            async def speech_stream():
+                yield struct.pack("<h", 800) * 1600
+                yield struct.pack("<h", 600) * 1600
+
+            stats = {}
+            with self.assertLogs(streaming.__name__, level="INFO") as logs:
+                out = await streaming.recognize_stream(
+                    session, "super-secret-key", "res-id-123", speech_stream(), 16000, stats=stats
+                )
+            self.assertEqual(out, "隐私语音内容不应出现在日志")
+            self.assertEqual(stats["outcome"], "ok")
+            self.assertEqual(stats["bytes"], 6400)
+            self.assertTrue(stats["non_silent"])
+            self.assertIsInstance(stats["ws_connect_ms"], int)
+            self.assertIsInstance(stats["last_to_result_ms"], int)
+            joined = "\n".join(logs.output)
+            for metric in ("outcome=ok", "bytes=6400", "non_silent=True", "ws_connect_ms=", "last_to_result_ms="):
+                self.assertIn(metric, joined)
+            for secret in ("隐私语音内容", "super-secret-key", "res-id-123"):
+                self.assertNotIn(secret, joined)
+
+            # 2) Initial silence logs non_silent=False and raises StreamError
+            ws.send_bytes = AsyncMock()
+            ws.receive = AsyncMock(side_effect=asyncio.Event().wait)
+
+            async def silence_stream():
+                for _ in range(80):
+                    yield bytes(3200)
+
+            sil_stats = {}
+            with self.assertLogs(streaming.__name__, level="INFO") as logs:
+                with self.assertRaises(streaming.StreamError):
+                    await streaming.recognize_stream(
+                        session, "super-secret-key", "res-id-123", silence_stream(), 16000, stats=sil_stats
+                    )
+            self.assertEqual(sil_stats["outcome"], "initial_silence")
+            self.assertFalse(sil_stats["non_silent"])
+            self.assertEqual(sil_stats["bytes"], 16000 * 2 * 8)
+            self.assertIn("non_silent=False", "\n".join(logs.output))
+
+            # 3) Provider error logs numeric code only, never message text
+            ws.receive = AsyncMock(return_value=NS(type=2, data=err_frame))
+            err_stats = {}
+            with self.assertLogs(streaming.__name__, level="WARNING") as logs:
+                with self.assertRaises(streaming.StreamError) as ctx:
+                    await streaming.recognize_stream(
+                        session, "super-secret-key", "res-id-123", speech_stream(), 16000, stats=err_stats
+                    )
+            self.assertEqual(str(ctx.exception), "Provider error")
+            self.assertEqual(err_stats["outcome"], "provider_error")
+            self.assertEqual(err_stats["error_code"], 45000001)
+            err_log = "\n".join(logs.output)
+            self.assertIn("error_code=45000001", err_log)
+            self.assertNotIn("secret provider text", err_log)
+
+            # 4) Close without final frame & premature final frame
+            ws.receive = AsyncMock(side_effect=[server_resp("半句", False), NS(type=8)])
+            with self.assertRaises(streaming.StreamError):
+                await streaming.recognize_stream(session, "k", "r", speech_stream(), 16000)
+            ws.receive = AsyncMock(return_value=server_resp("提前", True))
+
+            async def slow_stream():
+                yield bytes(6400)
+                await asyncio.Event().wait()
+
+            with self.assertRaises(streaming.StreamError):
+                await streaming.recognize_stream(session, "k", "r", slow_stream(), 16000)
+
+        with patch.dict(sys.modules, {"homeassistant.components.stt": MagicMock()}):
+            from custom_components.assist_router.stt import failure_reason
+        self.assertEqual(failure_reason(streaming.StreamError("Provider error")), "provider_error")

@@ -4,11 +4,49 @@ import json
 import re
 
 from .proposals import validate
+from .rules import ROOM, clean, extract_room
 
 # Fail closed on negative, hypothetical and alternative commands, never invert them.
 NO_WRITE = re.compile(
     r"不要|不必|不许|不能|不用(?!了|吹|热|烧|亮|开着)|不想|不需要|不准|不可以|不[开关]|别(?!名|的)|禁止|取消|请勿|如果|假如|假设|要是|还是|或者|要不要|是否|会怎样|会怎么样"
 )
+ROOM_SKIP_FILTER = re.compile(r"全屋|全部|所有|家里|离家|出门|回家|睡觉|晚安|早安")
+MULTI_ACTION = re.compile(
+    r"顺便|顺手|顺带|同时|并且|并把|再把|然后|以及|还有|一边|一并"
+    r"|[，,；;].{0,4}(?:把|帮|再|开|关|调|升|降|拉|合|停|泡|煮)"
+)
+GENERIC_BATH = re.compile(r"(?<!主)(?<!公)(?<!客)(?<!主卧)(?:卫生间|洗手间|浴室|厕所)")
+ROOM_NORMALIZE = (
+    (re.compile(r"主卧(?:室)?的?卫生间|主卫生间|主浴室"), "主卫"),
+    (re.compile(r"公共卫生间|公共浴室|客卫"), "公卫"),
+)
+
+
+def filter_by_room(request, items):
+    """Keep only the single mentioned room plus global groups; fall back to full items."""
+    s = clean(request or "")
+    if not s or ROOM_SKIP_FILTER.search(s) or MULTI_ACTION.search(s):
+        return items
+    normalized = s
+    for pat, replacement in ROOM_NORMALIZE:
+        normalized = pat.sub(replacement, normalized)
+    if GENERIC_BATH.search(normalized):
+        return items
+    rooms = set(re.findall(ROOM, normalized))
+    if len(rooms) != 1:
+        return items
+    target_room = next(iter(rooms))
+    room_hits = []
+    globals_ = []
+    for item in items:
+        if item.info.get("whole_home"):
+            globals_.append(item)
+            continue
+        area = item.info.get("area") or ""
+        name = item.info.get("name") or ""
+        if area == target_room or extract_room(name) == target_room or target_room in name:
+            room_hits.append(item)
+    return (room_hits + globals_) if room_hits else items
 
 CONTEXT = """
 凡涉及家庭设备状态查询、开关调节、室内冷暖/太冷/太热、明暗/太亮/刺眼/太暗、洗澡/潮湿/除湿/通风/换气/有味、闷热/吹风、太晒/遮光/透光、晾衣服/晾衣架、泡咖啡、睡觉/出门场景、或任何疑似房间与设备同音错字，都返回 {"kind":"devices","context":false}。
