@@ -1790,3 +1790,232 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             from custom_components.assist_router.streaming import quiet
         self.assertTrue(quiet(bytes(3200)))
         self.assertFalse(quiet(struct.pack("<h", 500) * 1600))
+
+    async def test_fuzzy_direct_multi_domain_and_risk_tiers(self):
+        from custom_components.assist_router import proposals
+
+        self.r.options.update(
+            model_first=True, autonomous=True, direct_lights=True, fuzzy_direct=True
+        )
+        hass = self.r.hass
+        lamp = NS(
+            name="书房灯",
+            entity_id="light.study",
+            state="off",
+            last_updated=0,
+            attributes={"supported_color_modes": ["color_temp"]},
+        )
+        whole = NS(
+            name="全屋灯组",
+            entity_id="light.whole",
+            state="on",
+            last_updated=0,
+            attributes={"supported_color_modes": ["color_temp"], "entity_id": ["light.study"]},
+        )
+        bath = NS(
+            name="主卫浴霸",
+            entity_id="climate.bath_primary",
+            state="off",
+            last_updated=0,
+            attributes={
+                "preset_modes": ["待机", "吹风", "干燥", "换气", "AI恒温暖", "除臭"],
+                "preset_mode": "待机",
+                "hvac_modes": ["auto", "off"],
+                "current_temperature": 22,
+            },
+        )
+        ac = NS(
+            name="客厅空调  空调",
+            entity_id="climate.living_ac",
+            state="off",
+            last_updated=0,
+            attributes={
+                "hvac_modes": ["cool", "heat", "dry", "fan_only", "off"],
+                "current_temperature": 26,
+                "temperature": 25,
+                "min_temp": 16,
+                "max_temp": 32,
+            },
+        )
+        fh_clim = NS(
+            name="客厅地暖  温控器",
+            entity_id="climate.cnhdm_cn_1_hdmwk",
+            state="auto",
+            last_updated=0,
+            attributes={"current_temperature": 21.8, "temperature": 16},
+        )
+        fh_num = NS(
+            name="客厅地暖 * 地暖 地暖设定温度",
+            entity_id="number.cnhdm_cn_1_hdmwk_floor_heating_p_7_1",
+            state="22",
+            last_updated=0,
+            attributes={"min": 5, "max": 90, "step": 1},
+        )
+        fh_load = NS(
+            name="客厅地暖 * 功能 负载状态",
+            entity_id="binary_sensor.cnhdm_cn_1_hdmwk_status_p_4_16",
+            state="off",
+            last_updated=0,
+            attributes={},
+        )
+        airer = NS(
+            name="米家智能晾衣机 2 Pro  晾衣架",
+            entity_id="cover.xiaomi_airer",
+            state="open",
+            last_updated=0,
+            attributes={"device_class": "blind", "supported_features": 15, "current_position": 50},
+        )
+        coffee = NS(
+            name="咖啡机  开关 开关",
+            entity_id="switch.coffee",
+            state="off",
+            last_updated=0,
+            attributes={},
+        )
+        ipad_plug = NS(
+            name="Ipad充电插座",
+            entity_id="switch.ipad_plug",
+            state="off",
+            last_updated=0,
+            attributes={},
+        )
+        states = {
+            s.entity_id: s
+            for s in (lamp, whole, bath, ac, fh_clim, fh_num, fh_load, airer, coffee, ipad_plug)
+        }
+        hass.states.async_all.side_effect = lambda d: [
+            s for s in states.values() if s.entity_id.startswith(d + ".")
+        ]
+        hass.states.get.side_effect = states.get
+
+        ent_map = {
+            fh_clim.entity_id: NS(entity_id=fh_clim.entity_id, device_id="dev_fh1", area_id=None, aliases=[], disabled_by=None),
+            fh_num.entity_id: NS(entity_id=fh_num.entity_id, device_id="dev_fh1", area_id=None, aliases=[], disabled_by=None),
+            fh_load.entity_id: NS(entity_id=fh_load.entity_id, device_id="dev_fh1", area_id=None, aliases=[], disabled_by=None),
+        }
+        ent_reg = MagicMock(entities=ent_map)
+        ent_reg.async_get.side_effect = ent_map.get
+        dev_reg = MagicMock()
+        dev_reg.async_get.return_value = None
+        area_reg = MagicMock()
+        area_reg.async_get_area.return_value = None
+
+        async def apply(domain, service, data, **kwargs):
+            st = states[data["entity_id"]]
+            if domain == "light":
+                st.state = service.removeprefix("turn_")
+                if "brightness" in data:
+                    st.attributes["brightness"] = data["brightness"]
+            elif domain == "climate":
+                if service == "set_preset_mode":
+                    st.state = "auto"
+                    st.attributes["preset_mode"] = data["preset_mode"]
+                elif service == "set_hvac_mode":
+                    st.state = data["hvac_mode"]
+            elif domain == "number":
+                st.state = str(data["value"])
+            elif domain == "cover":
+                if service == "close_cover":
+                    st.state = "closed"
+                elif service == "open_cover":
+                    st.state = "open"
+            elif domain == "switch":
+                st.state = service.removeprefix("turn_")
+            st.last_updated += 1
+
+        self.call.side_effect = apply
+
+        with (
+            patch.object(proposals.entity_registry, "async_get", return_value=ent_reg),
+            patch.object(proposals.device_registry, "async_get", return_value=dev_reg),
+            patch.object(proposals.area_registry, "async_get_area", return_value=area_reg),
+        ):
+            items = proposals.catalog(hass, hass.auth.async_get_user.return_value, extended=True)
+            by_eid = {i.eid: idx for idx, i in enumerate(items)}
+            # iPad charging plug is excluded; AC must never expose heat.
+            self.assertNotIn(ipad_plug.entity_id, by_eid)
+            self.assertIn(fh_num.entity_id, by_eid)
+            self.assertNotIn("heat", items[by_eid[ac.entity_id]].info["actions"])
+            self.assertEqual(items[by_eid[whole.entity_id]].info["actions"], ["status", "off"])
+
+            # 1) Off light + fuzzy "太暗了" -> auto turn on with comfortable brightness
+            self.r.model.side_effect = [
+                {"kind": "devices", "context": False},
+                {"kind": "execute", "actions": [{"index": by_eid[lamp.entity_id], "action": "up"}]},
+            ]
+            await self.say("书房太暗了", "c1")
+            self.assertEqual(lamp.state, "on")
+            self.assertEqual(lamp.attributes.get("brightness"), 153)
+
+            # 2) Bath heater fuzzy scene ("洗完澡有点湿") -> direct preset without regex
+            self.r.model.side_effect = [
+                {"kind": "devices", "context": False},
+                {"kind": "execute", "actions": [{"index": by_eid[bath.entity_id], "action": "preset", "value": "干燥"}]},
+            ]
+            await self.say("主卫洗完澡有点湿", "c2")
+            self.assertEqual(bath.attributes["preset_mode"], "干燥")
+
+            # 3) Floor heating small step (+2°C) -> direct number.set_value (24°C)
+            self.r.model.side_effect = [
+                {"kind": "devices", "context": False},
+                {"kind": "execute", "actions": [{"index": by_eid[fh_num.entity_id], "action": "temp_up", "delta": 2}]},
+            ]
+            await self.say("客厅有点冷暖和两度", "c3")
+            self.assertEqual(fh_num.state, "24")
+
+            # 4) Floor heating large jump (>4°C, 24->18) -> requires confirmation
+            self.r.model.side_effect = [
+                {"kind": "devices", "context": False},
+                {"kind": "execute", "actions": [{"index": by_eid[fh_num.entity_id], "action": "temp", "value": 18}]},
+            ]
+            await self.say("客厅地暖降到18度", "c4")
+            self.assertEqual(fh_num.state, "24")
+            await self.say("确认", "c4")
+            self.assertEqual(fh_num.state, "18")
+
+            # 5) Coffee machine turn on -> requires confirmation; turn off -> direct
+            self.r.model.side_effect = [
+                {"kind": "devices", "context": False},
+                {"kind": "execute", "actions": [{"index": by_eid[coffee.entity_id], "action": "on"}]},
+            ]
+            await self.say("帮我泡杯咖啡", "c5")
+            self.assertEqual(coffee.state, "off")
+            await self.say("确认", "c5")
+            self.assertEqual(coffee.state, "on")
+            self.r.model.side_effect = [
+                {"kind": "devices", "context": False},
+                {"kind": "execute", "actions": [{"index": by_eid[coffee.entity_id], "action": "off"}]},
+            ]
+            await self.say("咖啡机不用了", "c6")
+            self.assertEqual(coffee.state, "off")
+
+            # 6) Whole home light off -> always requires confirmation
+            self.r.model.side_effect = [
+                {"kind": "devices", "context": False},
+                {"kind": "execute", "actions": [{"index": by_eid[whole.entity_id], "action": "off"}]},
+            ]
+            await self.say("把家里所有灯都关了吧", "c7")
+            self.assertEqual(whole.state, "on")
+
+            # 7) Cross-domain 2-action combo: turn off lamp + lower airer
+            self.r.model.side_effect = [
+                {"kind": "devices", "context": False},
+                {
+                    "kind": "execute",
+                    "actions": [
+                        {"index": by_eid[lamp.entity_id], "action": "off"},
+                        {"index": by_eid[airer.entity_id], "action": "close"},
+                    ],
+                },
+            ]
+            await self.say("关书房灯顺便把晾衣架降下来", "c8")
+            self.assertEqual(lamp.state, "off")
+            self.assertEqual(airer.state, "closed")
+
+            # 8) Colloquial bath phrase hitting regex with unknown mode falls through to model
+            self.r.model.side_effect = [
+                {"kind": "devices", "context": False},
+                {"kind": "execute", "actions": [{"index": by_eid[bath.entity_id], "action": "preset", "value": "AI恒温暖"}]},
+            ]
+            await self.say("打开主卫浴霸暖和暖和", "c9")
+            self.assertEqual(bath.attributes["preset_mode"], "AI恒温暖")

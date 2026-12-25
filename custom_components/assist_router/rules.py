@@ -18,11 +18,61 @@ def light_name(label):
 
 
 DEVICE_TERMS = {
-    "light": {"灯带": ("灯条",), "吊灯": ("悬挂灯",), "壁灯": ("墙灯",)},
-    "fan": {"风扇": ("电扇",)},
-    "cover": {"窗帘": ("帘子",), "纱帘": ("纱窗帘",), "布帘": ("布窗帘",)},
-    "climate": {"空调": ("冷气",)},
+    "light": {"灯带": ("灯条", "氛围灯"), "吊灯": ("悬挂灯",), "壁灯": ("墙灯",)},
+    "fan": {"风扇": ("电扇", "吊扇")},
+    "cover": {"窗帘": ("帘子",), "纱帘": ("纱窗帘", "白纱", "窗纱"), "布帘": ("布窗帘", "遮光帘")},
+    "climate": {"空调": ("冷气", "冷风"), "浴霸": ("暖风机", "换气扇")},
+    "floor_heating": {"地暖": ("暖气", "供暖", "地板暖")},
+    "switch": {"咖啡机": ("咖啡机开关",)},
 }
+
+ROOM = r"(?:主卧|次卧|客厅|餐厅|书房|厨房|玄关|阳台|走廊|公卫|主卫|儿童房|卧室)"
+
+
+def extract_room(label):
+    m = re.search(ROOM, label or "")
+    return m[0] if m else ""
+
+
+def clean_device_name(label, domain, area=""):
+    raw_orig = label or ""
+    raw = clean(raw_orig)
+    if domain == "light":
+        if "晾衣机" in raw or "晾衣架" in raw:
+            return "晾衣机灯"
+        name = light_name(raw_orig)
+        if name == "风扇灯" and area:
+            return area + "风扇灯"
+        return name
+    name = names(raw_orig)
+    if domain == "climate":
+        if name.endswith("空调空调"):
+            name = name.removesuffix("空调")
+        if "地暖" in name:
+            room = extract_room(name) or area
+            return (room + "地暖") if room else "地暖"
+        return name
+    if domain == "floor_heating":
+        room = extract_room(name) or area
+        return (room + "地暖") if room else "地暖"
+    if domain == "cover":
+        if "晾衣机" in name or "晾衣架" in name:
+            return (area + "晾衣机") if area and not name.startswith(area) else "晾衣机"
+        return name.removesuffix("窗帘电机").removesuffix("窗帘") + ("窗帘" if name.endswith("窗帘电机") and not re.search("帘$", name.removesuffix("窗帘电机")) else "")
+    if domain == "fan":
+        if "风扇灯" in name:
+            return (area + "风扇") if area else "风扇"
+        if name.endswith("风扇风扇"):
+            name = name.removesuffix("风扇")
+        return name
+    if domain == "switch":
+        name = re.sub(r"(?:开关){2,}$", "", name)
+        if name.endswith("开关") and "离家" not in name and "总" not in name:
+            base = name.removesuffix("开关")
+            if len(base) >= 2:
+                return base
+        return name
+    return name
 
 
 def device_aliases(name, domain, area=""):
@@ -37,9 +87,18 @@ def device_aliases(name, domain, area=""):
     for suffix, alternatives in DEVICE_TERMS.get(domain, {}).items():
         if base.endswith(suffix) and len(base) > len(suffix):
             aliases.update(base.removesuffix(suffix) + alias for alias in alternatives)
-    if domain == "fan" and area and base.endswith("风扇灯"):
-        aliases.update((area + "风扇", area + "电扇"))
-    return aliases
+    if domain == "fan" and area and (base.endswith("风扇灯") or base.endswith("风扇")):
+        aliases.update((area + "风扇", area + "电扇", area + "吊扇", "风扇灯风扇"))
+    if domain == "cover" and ("晾衣机" in name or "晾衣架" in name):
+        aliases.update(("晾衣架", "晾衣机", "晾衣杆", "阳台晾衣架", "阳台晾衣机", "米家智能晾衣机2Pro"))
+    if domain == "light" and ("晾衣机" in name or "晾衣架" in name):
+        aliases.update(("晾衣架灯", "晾衣机灯", "阳台晾衣架灯", "阳台晾衣机灯", "米家智能晾衣机2Pro灯"))
+    if domain == "climate" and "浴霸" in name:
+        if "主卫" in name:
+            aliases.update(("主卧卫生间浴霸", "主浴室浴霸", "主卫暖风", "主卫换气"))
+        elif "公卫" in name:
+            aliases.update(("客卫浴霸", "公共卫生间浴霸", "公卫暖风", "公卫换气"))
+    return aliases - {name, ""}
 
 # Only short, public queries qualify for opt-in automatic search.
 PUBLIC = re.compile(
@@ -54,7 +113,6 @@ PRIVATE = re.compile(
 RESTRICTED = re.compile(
     "门锁|智能锁|指纹锁|密码锁|解锁|开门|锁门|摄像|监控|路由|防火墙"
 )
-ROOM = r"(?:主卧|次卧|客厅|餐厅|书房|厨房|玄关|阳台|走廊|公卫|主卫|儿童房|卧室)"
 
 
 def route(text, lights, previous=None, room=None, auto_search=False):

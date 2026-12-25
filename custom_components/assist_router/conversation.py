@@ -29,7 +29,17 @@ from .semantic import (
     search_allowed,
 )
 from .rules import PRIVATE, RESTRICTED, ROOM, clean, names, light_name, route, clear_light_request
-from .proposals import CHAT, PLAN, catalog, conflict, question, validate
+from .proposals import (
+    CHAT,
+    FLOOR_MAX_TEMP,
+    FLOOR_MIN_TEMP,
+    PLAN,
+    catalog,
+    conflict,
+    needs_confirmation,
+    question,
+    validate,
+)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,7 +73,7 @@ BATH_MODE_TERMS = (
      r"取暖|恒温暖|暖风|制热|加热|速暖"),
     (frozenset(("通风", "透气", "排气")), r"换气|通风|排气"),
     (frozenset(("送风", "凉风")), r"吹风|送风|凉风"),
-    (frozenset(("烘干", "干衣")), r"干燥|烘干|干衣"),
+    (frozenset(("烘干", "干衣", "除湿", "抽湿", "除潮")), r"干燥|烘干|干衣"),
     (frozenset(("去味", "除味")), r"除臭|除味|去味"),
 )
 
@@ -312,7 +322,16 @@ class Router(conversation.ConversationEntity):
                         return reply("请说明要打开还是关闭浴霸灯？", continuous)
                     bath_light = "off" if action in BATH_OFF else "on", names(label) + "灯"
                 else:
-                    return reply(await self.execute_bath_mode(action, label, mode, u.context, key), continuous)
+                    bath_reply = await self.execute_bath_mode(
+                        action,
+                        label,
+                        mode,
+                        u.context,
+                        key,
+                        fallback_to_model=independent and self.options.get("fuzzy_direct", False),
+                    )
+                    if bath_reply is not None:
+                        return reply(bath_reply, continuous)
 
         lights = {
             s.entity_id: light_name(s.name)
@@ -432,6 +451,10 @@ class Router(conversation.ConversationEntity):
                     pair_items = confirmed
                     target = [(op, item.eid) for item, op in pair_items]
                     confirmed = None
+                elif action == "multi":
+                    pair_items = confirmed
+                    target = confirmed
+                    confirmed = None
                 else:
                     target = confirmed.eid
             elif action == "chat":
@@ -524,7 +547,7 @@ class Router(conversation.ConversationEntity):
                 if not u.context.user_id:
                     return reply("请用已登录的账号。")
                 user = await self.hass.auth.async_get_user(u.context.user_id)
-                items = catalog(self.hass, user)
+                items = catalog(self.hass, user, extended=True)
                 if not items:
                     return reply("没有可用的授权设备，未操作。")
                 contextual = decision.get("context", False) and not pending
@@ -548,28 +571,21 @@ class Router(conversation.ConversationEntity):
                     return reply(message, True)
                 plans, execute = choice
                 item, op = plans[0]
-                direct = (
-                    execute
-                    and self.options.get("direct_lights")
-                    and item.info["domain"] == "light"
+                direct = execute and all(
+                    not needs_confirmation(i, a, self.options) for i, a in plans
                 )
-                if op == "status":
+                if all(a == "status" for _, a in plans):
                     current = catalog(
                         self.hass,
                         await self.hass.auth.async_get_user(u.context.user_id),
+                        extended=True,
                     )
-                    if item not in current:
-                        return reply("设备或权限已变化，请重新查询。")
-                    status = item.info["state"]
-                    word = {
-                        "on": "开着",
-                        "off": "关着",
-                        "open": "已打开",
-                        "closed": "已关闭",
-                    }.get(status, status)
-                    answer = item.label + word
-                    if "brightness_pct" in item.info:
-                        answer += f"，亮度百分之{item.info['brightness_pct']}"
+                    parts = []
+                    for st_item, _ in plans:
+                        if st_item not in current:
+                            return reply("设备或权限已变化，请重新查询。")
+                        parts.append(self.format_status(st_item))
+                    answer = "；".join(parts)
                     self.remember(key, history=record(answer))
                     return reply(answer, continuous)
                 if not direct:
@@ -577,20 +593,65 @@ class Router(conversation.ConversationEntity):
                         "，".join(question(i, a).split("吗？")[0] for i, a in plans)
                         + "吗？请在45秒内说确认或取消。"
                     )
-                    proposal = (item, op) if len(plans) == 1 else (plans, "pair")
+                    is_light_pair = len(plans) == 2 and all(
+                        i.info["domain"] == "light" and a in ("on", "off")
+                        for i, a in plans
+                    )
+                    proposal = (
+                        (item, op)
+                        if len(plans) == 1
+                        else (plans, "pair" if is_light_pair else "multi")
+                    )
                     self.remember(
                         key, last, record(prompt), pending=(monotonic() + 45, *proposal)
                     )
                     return reply(prompt, True)
                 if len(plans) == 2:
                     pair_items = plans
-                    action, target = "pair", [(a, i.eid) for i, a in plans]
+                    if all(
+                        i.info["domain"] == "light" and a in ("on", "off")
+                        for i, a in plans
+                    ):
+                        action, target = "pair", [(a, i.eid) for i, a in plans]
+                    else:
+                        action, target = "multi", plans
                 else:
                     confirmed, action, target = item, op, item.eid
                     if last and (last[0] != target or last[2] != item.updated):
                         if contextual and last[0] == target:
-                            return reply("灯的状态变过，请重新说出灯名和操作。")
+                            return reply("设备状态变过，请重新说出设备名和操作。")
                         last = None
+            if action == "multi":
+                stage = "device"
+                if not u.context.user_id:
+                    return reply("请用已登录的账号。")
+                user = await self.hass.auth.async_get_user(u.context.user_id)
+                current = catalog(self.hass, user, extended=True)
+                if any(
+                    i not in current
+                    or sum(
+                        x.label == i.label and x.info["domain"] == i.info["domain"]
+                        for x in current
+                    )
+                    != 1
+                    for i, _ in pair_items
+                ):
+                    return reply("设备或权限已变化，未操作。")
+                results = []
+                for m_item, m_op in pair_items:
+                    if m_op == "status":
+                        results.append(self.format_status(m_item))
+                    elif m_item.info["domain"] == "light":
+                        results.append(
+                            await self.execute_light_quick(m_item, m_op, u.context)
+                        )
+                    else:
+                        results.append(
+                            await self.execute_simple(m_item, m_op, u.context)
+                        )
+                answer = "，".join(results)
+                self.remember(key, history=record(answer))
+                return reply(answer, continuous)
             if action in ("ask", "chat") or confirmed:
                 stage = "device"
                 user = (
@@ -598,11 +659,16 @@ class Router(conversation.ConversationEntity):
                     if u.context.user_id
                     else None
                 )
-                items = catalog(self.hass, user)
+                items = catalog(self.hass, user, extended=independent)
                 if confirmed:
                     if (
                         confirmed not in items
-                        or sum(i.label == confirmed.label for i in items) != 1
+                        or sum(
+                            i.label == confirmed.label
+                            and i.info["domain"] == confirmed.info["domain"]
+                            for i in items
+                        )
+                        != 1
                     ):
                         return reply("设备或权限已变化，未操作。")
                     if not target.startswith("light."):
@@ -781,10 +847,14 @@ class Router(conversation.ConversationEntity):
                 return reply("有灯当前不可用，未操作。")
             if action == "pair":
                 if pair_items:
-                    current = catalog(self.hass, user)
+                    current = catalog(self.hass, user, extended=independent)
                     if any(
                         i not in current
-                        or sum(x.label == i.label for x in current) != 1
+                        or sum(
+                            x.label == i.label and x.info["domain"] == i.info["domain"]
+                            for x in current
+                        )
+                        != 1
                         for i, _ in pair_items
                     ):
                         return reply("设备或权限已变化，未操作。")
@@ -795,10 +865,15 @@ class Router(conversation.ConversationEntity):
                         current = catalog(
                             self.hass,
                             await self.hass.auth.async_get_user(u.context.user_id),
+                            extended=independent,
                         )
                         if (
                             pair_items[pos][0] not in current
-                            or sum(i.label == pair_items[pos][0].label for i in current)
+                            or sum(
+                                i.label == pair_items[pos][0].label
+                                and i.info["domain"] == pair_items[pos][0].info["domain"]
+                                for i in current
+                            )
                             != 1
                         ):
                             results.append(label + "状态或权限变化，未操作")
@@ -845,7 +920,7 @@ class Router(conversation.ConversationEntity):
                 return reply(answer, continuous)
             if confirmed and (
                 confirmed.updated != state.last_updated
-                or confirmed not in catalog(self.hass, user)
+                or confirmed not in catalog(self.hass, user, extended=independent)
             ):
                 return reply("设备或权限已变化，未操作。")
             if last and last[0] == target and last[2] != state.last_updated:
@@ -857,15 +932,34 @@ class Router(conversation.ConversationEntity):
                 action, level = last[1] if action == "restore" else last[3]
             elif action in ("up", "down") or isinstance(action, int):
                 if state.state == "off":
-                    return reply(lights[target] + "现在关着，请先开灯再调亮度。")
-                if not isinstance(value, int):
-                    return reply("请先打开支持调光的灯。")
-                level = (
-                    round(action * 2.55)
-                    if isinstance(action, int)
-                    else max(1, min(255, value + (26 if action == "up" else -26)))
-                )
-                action = "on"
+                    if independent and (action == "up" or isinstance(action, int)):
+                        if confirmed and confirmed.info.get("dimmable"):
+                            level = (
+                                round(action * 2.55)
+                                if isinstance(action, int)
+                                else 153
+                            )
+                        action = "on"
+                    else:
+                        return reply(lights[target] + "现在关着，请先开灯再调亮度。")
+                else:
+                    if not isinstance(value, int):
+                        if independent and confirmed and confirmed.info.get("dimmable"):
+                            level = (
+                                round(action * 2.55)
+                                if isinstance(action, int)
+                                else (204 if action == "up" else 77)
+                            )
+                            action = "on"
+                        else:
+                            return reply("请先打开支持调光的灯。")
+                    else:
+                        level = (
+                            round(action * 2.55)
+                            if isinstance(action, int)
+                            else max(1, min(255, value + (26 if action == "up" else -26)))
+                        )
+                        action = "on"
             if (
                 action not in ("on", "off")
                 or not user.permissions.check_entity(target, POLICY_CONTROL)
@@ -936,7 +1030,7 @@ class Router(conversation.ConversationEntity):
                 )
             return reply("服务暂时不可用，请查看状态再试。")
 
-    async def execute_bath_mode(self, action, label, mode, context, key):
+    async def execute_bath_mode(self, action, label, mode, context, key, fallback_to_model=False):
         label = names(label)
         closing = action in BATH_OFF
         status = action == "status"
@@ -949,7 +1043,7 @@ class Router(conversation.ConversationEntity):
             label = bath_name(label)
             candidates = [state for state in states if names(state.name) == label]
         if len(candidates) != 1:
-            return "请明确说出已向语音助手开放的浴霸名称。"
+            return None if fallback_to_model else "请明确说出已向语音助手开放的浴霸名称。"
         state = candidates[0]
         if not (
             async_should_expose(self.hass, "conversation", state.entity_id)
@@ -981,7 +1075,7 @@ class Router(conversation.ConversationEntity):
             if len(matches) > 1:
                 return f"{label}有{'、'.join(matches)}，你指哪一个？"
             if not matches:
-                return "请说出" + label + "支持的模式。"
+                return None if fallback_to_model else ("请说出" + label + "支持的模式。")
             mode = matches[0]
         if closing and mode and attrs.get("preset_mode") != mode:
             return label + "当前没有运行" + mode + "。"
@@ -1009,13 +1103,249 @@ class Router(conversation.ConversationEntity):
             pass
         return "未确认" + label + "状态，请查看设备。"
 
+    def format_status(self, item):
+        info = item.info
+        domain = info["domain"]
+        if domain == "floor_heating":
+            parts = [item.label]
+            if "target_temp" in info:
+                parts.append(f"设定{info['target_temp']}度")
+            if "room_temp" in info:
+                parts.append(f"当前室温{info['room_temp']}度")
+            if "heating" in info:
+                parts.append("正在加热" if info["heating"] else "待机中")
+            return "，".join(parts)
+        if domain == "climate":
+            if info.get("role") == "bath_heater":
+                if info["state"] == "off":
+                    return item.label + "当前关闭"
+                preset = info.get("preset_mode")
+                return item.label + (f"正在运行{preset}" if preset else "当前开启")
+            ac_words = {"off": "关闭", "cool": "制冷", "dry": "除湿", "fan_only": "送风", "auto": "自动"}
+            st = ac_words.get(info["state"], info["state"])
+            msg = item.label + ("当前关闭" if info["state"] == "off" else f"正在{st}")
+            if info["state"] != "off" and "target_temp" in info:
+                msg += f"，设定{info['target_temp']}度"
+            if "current_temp" in info:
+                msg += f"，室温{info['current_temp']}度"
+            return msg
+        if domain == "light" and info.get("whole_home"):
+            state = self.hass.states.get(item.eid)
+            members = state.attributes.get("entity_id") if state else None
+            if isinstance(members, (list, tuple)):
+                lit = [
+                    self.hass.states.get(m).name
+                    for m in members
+                    if self.hass.states.get(m) and self.hass.states.get(m).state == "on"
+                ]
+                if not lit:
+                    return "全屋灯目前全部关闭"
+                sample = "、".join(names(x) for x in lit[:4])
+                more = f"等{len(lit)}盏灯" if len(lit) > 4 else f"共{len(lit)}盏灯"
+                return f"全屋目前有{sample}{more}开着"
+        status = info["state"]
+        word = {
+            "on": "开着",
+            "off": "关着",
+            "open": "已升起" if info.get("role") == "airer" else "已打开",
+            "closed": "已降下" if info.get("role") == "airer" else "已关闭",
+        }.get(status, status)
+        answer = item.label + word
+        if "brightness_pct" in info:
+            answer += f"，亮度百分之{info['brightness_pct']}"
+        if domain == "cover" and "position" in info:
+            answer += f"，位置百分之{info['position']}"
+        return answer
+
+    async def execute_light_quick(self, item, op, context):
+        state = self.hass.states.get(item.eid)
+        if not state or state.state not in ("on", "off"):
+            return item.label + "当前不可用"
+        payload = {"entity_id": item.eid}
+        desired = op
+        level = None
+        if op in ("up", "down") or isinstance(op, int):
+            cur = state.attributes.get("brightness")
+            if state.state == "off":
+                if op == "down":
+                    return item.label + "当前关闭"
+                level = round(op * 2.55) if isinstance(op, int) else 153
+            elif isinstance(cur, int):
+                level = (
+                    round(op * 2.55)
+                    if isinstance(op, int)
+                    else max(1, min(255, cur + (26 if op == "up" else -26)))
+                )
+            else:
+                level = (
+                    round(op * 2.55)
+                    if isinstance(op, int)
+                    else (204 if op == "up" else 77)
+                )
+            desired = "on"
+            if item.info.get("dimmable"):
+                payload["brightness"] = level
+        try:
+            await self.hass.services.async_call(
+                "light", "turn_" + desired, payload, blocking=True, context=context
+            )
+            for _ in range(10):
+                after = self.hass.states.get(item.eid)
+                if after and after.state == desired:
+                    if desired == "off":
+                        return item.label + "已关闭"
+                    if level is not None and item.info.get("dimmable"):
+                        return f"{item.label}亮度已调到百分之{round(level / 2.55)}"
+                    return item.label + "已打开"
+                await asyncio.sleep(0.1)
+        except (HomeAssistantError, TimeoutError):
+            return item.label + "执行未确认"
+        return item.label + "未确认"
+
     async def execute_simple(self, item, op, context):
         domain = item.info["domain"]
+        if domain == "floor_heating":
+            kind, val = op
+            state = self.hass.states.get(item.eid)
+            if not state or state.state in ("unknown", "unavailable"):
+                return item.label + "当前不可用。"
+            if kind == "temp":
+                target = val
+            else:
+                try:
+                    cur = round(float(state.state))
+                except (TypeError, ValueError):
+                    return item.label + "当前设定温度不可读。"
+                target = max(
+                    FLOOR_MIN_TEMP,
+                    min(FLOOR_MAX_TEMP, cur + (val if kind == "temp_up" else -val)),
+                )
+            if not FLOOR_MIN_TEMP <= target <= FLOOR_MAX_TEMP:
+                return f"{item.label}温度需在{FLOOR_MIN_TEMP}到{FLOOR_MAX_TEMP}度之间。"
+            await self.hass.services.async_call(
+                "number",
+                "set_value",
+                {"entity_id": item.eid, "value": target},
+                blocking=True,
+                context=context,
+            )
+            for _ in range(10):
+                after = self.hass.states.get(item.eid)
+                if after and after.state not in ("unknown", "unavailable"):
+                    try:
+                        if round(float(after.state)) == target:
+                            room_t = item.info.get("room_temp")
+                            suffix = f"，当前室温{room_t}度" if room_t is not None else ""
+                            return f"{item.label}已调到{target}度{suffix}。"
+                    except (TypeError, ValueError):
+                        pass
+                await asyncio.sleep(0.1)
+            return f"已发出{item.label}调温指令，尚未确认状态。"
+        if domain == "climate":
+            role = item.info.get("role")
+            if role == "bath_heater":
+                if op == "off":
+                    await self.hass.services.async_call(
+                        "climate",
+                        "set_hvac_mode",
+                        {"entity_id": item.eid, "hvac_mode": "off"},
+                        blocking=True,
+                        context=context,
+                    )
+                    for _ in range(10):
+                        after = self.hass.states.get(item.eid)
+                        if after and after.state == "off":
+                            return item.label + "已关闭。"
+                        await asyncio.sleep(0.1)
+                    return "已发出指令，尚未确认" + item.label + "状态。"
+                if isinstance(op, tuple) and op[0] == "preset":
+                    mode = op[1]
+                    await self.hass.services.async_call(
+                        "climate",
+                        "set_preset_mode",
+                        {"entity_id": item.eid, "preset_mode": mode},
+                        blocking=True,
+                        context=context,
+                    )
+                    for _ in range(10):
+                        after = self.hass.states.get(item.eid)
+                        if (
+                            after
+                            and after.state != "off"
+                            and after.attributes.get("preset_mode") == mode
+                        ):
+                            return f"{item.label}已切换到{mode}。"
+                        await asyncio.sleep(0.1)
+                    return "已发出指令，尚未确认" + item.label + "状态。"
+            if role == "ac":
+                if isinstance(op, tuple) and op[0] == "temp":
+                    target = op[1]
+                    await self.hass.services.async_call(
+                        "climate",
+                        "set_temperature",
+                        {"entity_id": item.eid, "temperature": target},
+                        blocking=True,
+                        context=context,
+                    )
+                    for _ in range(10):
+                        after = self.hass.states.get(item.eid)
+                        if after and round(float(after.attributes.get("temperature", -1))) == target:
+                            return f"{item.label}已调到{target}度。"
+                        await asyncio.sleep(0.1)
+                    return "已发出指令，尚未确认" + item.label + "状态。"
+                if op in ("off", "cool", "dry", "fan_only"):
+                    await self.hass.services.async_call(
+                        "climate",
+                        "set_hvac_mode",
+                        {"entity_id": item.eid, "hvac_mode": op},
+                        blocking=True,
+                        context=context,
+                    )
+                    words = {"off": "已关闭", "cool": "已开启制冷", "dry": "已开启除湿", "fan_only": "已开启送风"}
+                    for _ in range(10):
+                        after = self.hass.states.get(item.eid)
+                        if after and after.state == op:
+                            return item.label + words[op] + "。"
+                        await asyncio.sleep(0.1)
+                    return "已发出指令，尚未确认" + item.label + "状态。"
+            return "未支持该空调操作。"
+        if domain == "cover":
+            is_airer = item.info.get("role") == "airer"
+            if op == "stop":
+                await self.hass.services.async_call(
+                    "cover", "stop_cover", {"entity_id": item.eid}, blocking=True, context=context
+                )
+                return item.label + "已停止。"
+            if isinstance(op, tuple) and op[0] == "position":
+                pos = op[1]
+                await self.hass.services.async_call(
+                    "cover",
+                    "set_cover_position",
+                    {"entity_id": item.eid, "position": pos},
+                    blocking=True,
+                    context=context,
+                )
+                return f"{item.label}正在调到百分之{pos}。"
+            service, expected = {
+                "open": ("open_cover", "open"),
+                "close": ("close_cover", "closed"),
+            }[op]
+            await self.hass.services.async_call(
+                "cover", service, {"entity_id": item.eid}, blocking=True, context=context
+            )
+            for _ in range(10):
+                state = self.hass.states.get(item.eid)
+                if state and state.state == expected:
+                    if is_airer:
+                        return item.label + ("已升起" if expected == "open" else "已降下")
+                    return item.label + ("已打开" if expected == "open" else "已关闭")
+                await asyncio.sleep(0.1)
+            return "已发出指令，尚未确认设备状态。"
         service, expected = {
             ("fan", "on"): ("turn_on", "on"),
             ("fan", "off"): ("turn_off", "off"),
-            ("cover", "open"): ("open_cover", "open"),
-            ("cover", "close"): ("close_cover", "closed"),
+            ("switch", "on"): ("turn_on", "on"),
+            ("switch", "off"): ("turn_off", "off"),
         }[domain, op]
         await self.hass.services.async_call(
             domain, service, {"entity_id": item.eid}, blocking=True, context=context
@@ -1024,7 +1354,7 @@ class Router(conversation.ConversationEntity):
             state = self.hass.states.get(item.eid)
             if state and state.state == expected:
                 return item.label + (
-                    "已打开" if expected in ("on", "open") else "已关闭"
+                    "已打开" if expected == "on" else "已关闭"
                 )
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.1)
         return "已发出指令，尚未确认设备状态。"

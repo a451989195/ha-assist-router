@@ -55,6 +55,7 @@ class RouterOptions(OptionsFlow):
                         "continuous",
                         "direct_lights",
                         "autonomous",
+                        "fuzzy_direct",
                         "open_meteo",
                         "weather_card",
                         "qweather_enabled",
