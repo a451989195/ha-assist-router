@@ -355,10 +355,20 @@ function slider(i,label,val,enabled){
  return `<div class="level"><i style="width:${val}%"></i></div><input class="slide" data-i="${i}" aria-label="${esc(label)}" type="range" min="0" max="100" value="${val}" ${enabled?'':'disabled'}>`;
 }
 
-// Home v3.5.12 responsive multi-device stylesheet (isolated from AssistLakeEnergy).
+// Home v3.6.2 responsive multi-device stylesheet (isolated from AssistLakeEnergy).
 const homeStyle = `
-#view.v4-view{background:#151931 url(/assist_router/lake.jpg?v=3.4.0) center/cover no-repeat;overflow-x:hidden;overflow-y:auto}
-#view.v4-view::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:linear-gradient(180deg,rgba(14,18,40,.52) 0%,rgba(14,18,40,.14) 30%,rgba(12,14,30,.40) 100%)}
+#view.v4-view{
+  position:relative;z-index:1;height:auto;
+  min-height:calc(100vh - var(--lake-top,0px) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
+  min-height:calc(100svh - var(--lake-top,0px) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
+  overflow:visible;overscroll-behavior-y:auto;
+  background:linear-gradient(180deg,rgba(14,18,40,.52) 0%,rgba(14,18,40,.14) 30%,rgba(12,14,30,.40) 100%),#151931 url(/assist_router/lake.jpg?v=3.4.0) center/cover no-repeat;
+}
+#view.v4-view.v4-land-view{
+  height:calc(100vh - var(--lake-top,0px) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
+  height:calc(100dvh - var(--lake-top,0px) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
+  min-height:180px;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;
+}
 #screen.v4{
   position:relative;z-index:1;left:auto;top:auto;width:100%;max-width:1520px;
   height:auto;min-height:100%;margin:0 auto;transform:none;background:none;overflow:visible;
@@ -371,7 +381,9 @@ const homeStyle = `
 }
 #screen.v4.v4-land{height:100%}
 #screen.v4::before{display:none}
-#screen.v4 #content{display:flex;flex-direction:column;flex:1;min-height:0;width:100%}
+#screen.v4 #defs{display:contents}
+#screen.v4 #hdr{flex-shrink:0;width:100%}
+#screen.v4 #body{display:flex;flex-direction:column;flex:1;min-height:0;width:100%}
 .v4 header{height:auto;min-height:46px;margin-bottom:9px;gap:10px;flex-shrink:0}
 .v4 .h-left{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
 .v4 .title{gap:8px;text-shadow:0 2px 10px rgba(15,12,34,.35)}
@@ -535,37 +547,41 @@ const homeStyle = `
 .v4-port .app-tile{height:88px;padding:10px 12px}
 
 /* Container-responsive: iPhone / Narrow (< 640px) */
-#screen.v4.v4-phone{padding:10px 12px max(24px,env(safe-area-inset-bottom));max-width:100%;overflow-x:clip}
+#screen.v4.v4-phone{padding:10px 12px max(24px,env(safe-area-inset-bottom));max-width:100%;overflow:visible}
+.v4-phone #hdr,.v4-phone #body{overflow-x:clip}
 .v4-phone .top{display:none}
-.v4-phone header{flex-wrap:wrap;gap:8px;min-height:auto;margin-bottom:8px;width:100%}
+.v4-phone header{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;min-height:auto;margin-bottom:8px;width:100%}
 .v4-phone .h-left{display:contents}
-.v4-phone .title{order:1;min-width:0}
+.v4-phone .title{grid-column:1;grid-row:1;min-width:0}
 .v4-phone .title svg{width:23px;height:23px}
 .v4-phone h1{font-size:22px}
-.v4-phone .h-right{order:2;margin-left:auto;gap:6px;min-width:0}
-.v4-phone .energy{height:34px;padding:0 10px;font-size:12.5px}
+.v4-phone .h-right{grid-column:2;grid-row:1;justify-self:end;gap:6px;min-width:0;max-width:100%}
+.v4-phone .energy{height:34px;padding:0 10px;font-size:12.5px;flex-shrink:0}
 .v4-phone .energy .chev-ico{display:none}
-.v4-phone .weather-pill{height:34px;padding:3px 9px;border-radius:12px;gap:5px}
+.v4-phone .weather-pill{height:34px;padding:3px 9px;border-radius:12px;gap:5px;min-width:0;max-width:100%}
+.v4-phone .weather-pill .w-text{min-width:0}
 .v4-phone .weather-pill small{display:none}
-.v4-phone .weather-pill strong{font-size:12.5px}
-.v4-phone .weather-pill .wi,.v4-phone .weather-pill .bigicon{width:22px;height:22px}
-.v4-phone .metas{order:3;width:100%;display:flex;flex-wrap:wrap;gap:6px}
-.v4-phone .metas .chip{flex:1 1 auto;min-width:0;height:33px;padding:0 9px;font-size:11.5px;justify-content:center;gap:4px}
+.v4-phone .weather-pill strong{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v4-phone .weather-pill .wi,.v4-phone .weather-pill .bigicon{width:22px;height:22px;flex-shrink:0}
+.v4-phone .metas{grid-column:1 / -1;grid-row:2;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.v4-phone .metas .chip{width:100%;min-width:0;height:33px;padding:0 9px;font-size:11.5px;justify-content:center;gap:4px}
+.v4-phone .metas .chip:nth-child(3){grid-column:1 / -1}
+.v4-phone .metas .chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .v4-phone .metas .chip svg{width:14px;height:14px}
 .v4-phone .jump-bar{
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;width:100%;
-  position:sticky;top:6px;z-index:10;margin:2px 0 12px;padding:3px;
-  border-radius:14px;background:rgba(22,19,42,.86);box-shadow:var(--edge),0 6px 18px rgba(0,0,0,.3);
-  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+  position:sticky;top:var(--sticky-top,6px);z-index:10;margin:2px 0 12px;padding:3px;
+  border-radius:14px;background:rgba(20,17,40,.92);box-shadow:var(--edge),0 6px 18px rgba(0,0,0,.3);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
 }
 .v4-phone .jump-bar button{height:34px;border-radius:11px;font-size:12.5px;font-weight:580;color:rgba(255,255,255,.82);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .v4-phone .jump-bar button.active{background:rgba(255,248,240,.94);color:#3c271d;font-weight:650}
 .v4-phone main{grid-template-columns:minmax(0,1fr);gap:16px;width:100%}
 .v4-phone .col{display:contents}
-.v4-phone .sec-lights{order:1;scroll-margin-top:54px;min-width:0}
-.v4-phone .sec-climate{order:2;scroll-margin-top:54px;min-width:0}
-.v4-phone .sec-curtains{order:3;scroll-margin-top:54px;min-width:0}
-.v4-phone .sec-appliances{order:4;scroll-margin-top:54px;min-width:0}
+.v4-phone .sec-lights{order:1;scroll-margin-top:calc(var(--sticky-top,6px) + 52px);min-width:0}
+.v4-phone .sec-climate{order:2;scroll-margin-top:calc(var(--sticky-top,6px) + 52px);min-width:0}
+.v4-phone .sec-curtains{order:3;scroll-margin-top:calc(var(--sticky-top,6px) + 52px);min-width:0}
+.v4-phone .sec-appliances{order:4;scroll-margin-top:calc(var(--sticky-top,6px) + 52px);min-width:0}
 .v4-phone .light-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:none;width:100%}
 .v4-phone .light-card{height:74px;min-width:0}
 .v4-phone .light-btn{padding:9px 9px 2px;gap:7px}
@@ -606,29 +622,37 @@ const homeStyle = `
 class AssistLake extends HTMLElement{
  constructor(){
    super();
-   this.attachShadow({mode:'open'}).innerHTML='<style>'+style+homeStyle+'</style><div id="view" class="v4-view"><div id="screen" class="b v4 v4-land"><div id="content"></div><dialog class="w-sheet"></dialog><div class="hint" role="status"></div></div></div>';
+   this.attachShadow({mode:'open'}).innerHTML='<style>'+style+homeStyle+'</style><div id="view" class="v4-view"><div id="screen" class="b v4 v4-land"><div id="defs" aria-hidden="true">'+defs()+'</div><div id="hdr"></div><nav class="jump-bar" aria-label="快速定位"><button type="button" class="active" data-jump="lights">照明 (<span class="j-cnt">0</span>)</button><button type="button" data-jump="climate">温控</button><button type="button" data-jump="curtains">设备与窗帘</button></nav><div id="body"></div><dialog class="w-sheet"></dialog><div class="hint" role="status"></div></div></div>';
    this.screen=this.shadowRoot.querySelector('#screen');
-   this.content=this.shadowRoot.querySelector('#content');
+   this.hdrEl=this.shadowRoot.querySelector('#hdr');
+   this.jumpBar=this.shadowRoot.querySelector('.jump-bar');
+   this.jumpCnt=this.shadowRoot.querySelector('.j-cnt');
+   this.jumpBtns=[...this.jumpBar.querySelectorAll('button[data-jump]')];
+   this.bodyEl=this.shadowRoot.querySelector('#body');
    this.dialog=this.shadowRoot.querySelector('dialog.w-sheet');
    this.hintEl=this.shadowRoot.querySelector('.hint');
    this.view=this.screen.parentElement;
    this.daily=[];this.hourly=[];this.version=0;this.subs=[];this.pending=new Set();
    this.climateView='floor';this.expandedAc=new Set();this.activeJump='lights';this.watched=[];
-   this.resize=()=>this.fitLakeViewport();
+   this._lastW=0;this._lakeTop=null;this._hdrHtml='';this._bodyHtml='';this._settleTimers=[];
+   this.resize=()=>this.fitLakeViewport(false);
+   this.onOrient=()=>{this._scheduleSettle()};
    this.observer=new ResizeObserver(this.resize);
-   this.visibility=new IntersectionObserver(this.resize,{threshold:[0,1]});
    this.screen.addEventListener("click",e=>{
      const closeBtn=e.target.closest("button[data-close-sheet]");
      if(closeBtn){this.dialog.close();return}
      const jump=e.target.closest("button[data-jump]");
      if(jump){
        this.activeJump=jump.dataset.jump;
-       const target=this.content.querySelector('.sec-'+this.activeJump);
+       this.syncJumpBar();
+       const target=this.bodyEl.querySelector('.sec-'+this.activeJump);
        if(target){
-         const barH=jump.parentElement?.offsetHeight||0;
-         this.view.scrollTop=Math.max(0,target.getBoundingClientRect().top-this.view.getBoundingClientRect().top+this.view.scrollTop-barH-14);
+         this.measureTop();
+         const barH=this.jumpBar?.offsetHeight||40;
+         const stickyTop=(this._lakeTop||0)+6;
+         const dest=Math.max(0,Math.round(window.scrollY+target.getBoundingClientRect().top-stickyTop-barH-8));
+         window.scrollTo({top:dest,behavior:'smooth'});
        }
-       this.content.querySelectorAll('.jump-bar button').forEach(b=>b.classList.toggle('active',b.dataset.jump===this.activeJump));
        return;
      }
      const cv=e.target.closest("button[data-climate-view]");
@@ -715,15 +739,26 @@ class AssistLake extends HTMLElement{
    if(!prev||this.watched.some(id=>prev.states[id]!==h.states[id]))this.render();
  }
  connectedCallback(){
-   this.visibility.observe(this.view);this.observer.observe(this.view);window.addEventListener("resize",this.resize);
-   window.visualViewport?.addEventListener("resize",this.resize);
-   this.timer=setInterval(()=>{this.clock();this.fitLakeViewport()},30000);
-   this.start();this.render();this.fitLakeViewport();
+   this._lastW=0;
+   this.observer.observe(this.view);
+   window.addEventListener("resize",this.resize);
+   window.addEventListener("orientationchange",this.onOrient);
+   this.start();this.render();this.fitLakeViewport(true);this._scheduleSettle();
  }
  disconnectedCallback(){
-   this.visibility.disconnect();this.observer.disconnect();window.removeEventListener("resize",this.resize);
-   window.visualViewport?.removeEventListener("resize",this.resize);
-   clearInterval(this.timer);this.stop();
+   this.observer.disconnect();
+   window.removeEventListener("resize",this.resize);
+   window.removeEventListener("orientationchange",this.onOrient);
+   this._clearSettle();
+   this.stop();
+ }
+ _clearSettle(){
+   this._settleTimers.splice(0).forEach(t=>t.type==='raf'?cancelAnimationFrame(t.id):clearTimeout(t.id));
+ }
+ _scheduleSettle(){
+   this._clearSettle();
+   this._settleTimers.push({type:'raf',id:requestAnimationFrame(()=>this.fitLakeViewport(true))});
+   this._settleTimers.push({type:'to',id:setTimeout(()=>this.fitLakeViewport(true),300)});
  }
  stop(){this.version++;this.active=false;this.subs.splice(0).forEach(fn=>fn())}
  start(){
@@ -740,23 +775,33 @@ class AssistLake extends HTMLElement{
      }).catch(()=>{if(ver===this.version){this[kind]=[];this.render()}});
    }
  }
+ measureTop(){
+   if(window.scrollY<0)return;
+   const docTop=Math.max(0,Math.round(this.view.getBoundingClientRect().top+window.scrollY));
+   if(docTop!==this._lakeTop){
+     this._lakeTop=docTop;
+     this.view.style.setProperty('--lake-top',docTop+'px');
+     this.view.style.setProperty('--sticky-top',(docTop+6)+'px');
+   }
+ }
+ syncJumpBar(){
+   this.jumpBtns.forEach(b=>b.classList.toggle('active',b.dataset.jump===this.activeJump));
+ }
  // Lovelace assigns a string to the card layout property.
- fitLakeViewport(){
-   const rect=this.view.getBoundingClientRect();
-   const w=this.view.clientWidth;
+ fitLakeViewport(forceTop=false){
+   const w=Math.round(this.view.clientWidth);
    if(!w)return;
-   const viewport=window.visualViewport;
-   const height=viewport?.scale===1?viewport.height:window.innerHeight;
-   const h=Math.max(180,Math.floor(height-Math.max(0,rect.top)));
-   this.view.style.height=h+'px';
+   const widthChanged=w!==this._lastW;
+   if(!forceTop&&!widthChanged)return;
+   this._lastW=w;
+   const isLand=w>=960;
    let cls='b v4 ';
-   if(w>=960)cls+='v4-land';
+   if(isLand)cls+='v4-land';
    else if(w>=640)cls+='v4-port';
    else cls+='v4-phone'+(w<360?' v4-tiny':'');
-   this.screen.className=cls;
-   this.screen.style.transform='none';
-   this.screen.style.top='0';
-   this.view.style.overflowY='auto';
+   if(this.screen.className!==cls)this.screen.className=cls;
+   this.view.classList.toggle('v4-land-view',isLand);
+   this.measureTop();
  }
  entityState(id){return id?this.h?.states?.[id]:undefined}
  entityOk(id){const s=this.entityState(id);return !!s&&!['unavailable','unknown'].includes(s.state)}
@@ -841,7 +886,7 @@ class AssistLake extends HTMLElement{
    finally{this.pending.delete(i);if(a==='set')this.render()}
  }
  clock(){
-   const t=this.content.querySelector('time');if(!t)return;
+   const t=this.hdrEl?.querySelector('time');if(!t)return;
    const d=new Date();
    t.textContent=d.toTimeString().slice(0,5)+'　'+(d.getMonth()+1)+'月'+d.getDate()+'日　星期'+week[d.getDay()];
  }
@@ -987,13 +1032,12 @@ class AssistLake extends HTMLElement{
    const climateBody=hasFloor?this.cfg.floor_heating.map((r,idx)=>this.roomCard(r,idx)).join(''):[22,23,24,25].map(i=>this.legacyAc(i)).join('');
    const climateCtrl=hasFloor?`<div class="seg" role="group" aria-label="温控显示切换"><button type="button" data-climate-view="floor" aria-pressed="${this.climateView==='floor'}">地暖</button><button type="button" data-climate-view="ac" aria-pressed="${this.climateView==='ac'}">空调</button></div>`:'';
 
-   this.content.innerHTML=defs()+this.header(count)+`
-     <nav class="jump-bar" aria-label="快速定位">
-       <button type="button" class="${this.activeJump==='lights'?'active':''}" data-jump="lights">照明 (${count})</button>
-       <button type="button" class="${this.activeJump==='climate'?'active':''}" data-jump="climate">温控</button>
-       <button type="button" class="${this.activeJump==='curtains'?'active':''}" data-jump="curtains">设备与窗帘</button>
-     </nav>
-     <main>
+   const hdrHtml=this.header(count);
+   if(this._hdrHtml!==hdrHtml){this._hdrHtml=hdrHtml;this.hdrEl.innerHTML=hdrHtml}
+   const cntTxt=String(count);
+   if(this.jumpCnt.textContent!==cntTxt)this.jumpCnt.textContent=cntTxt;
+   this.syncJumpBar();
+   const bodyHtml=`<main>
        <div class="col col-left">
          <section class="sec-block grow sec-climate" aria-label="全屋温控">
            <div class="sec-head"><h2>全屋温控</h2>${climateCtrl}</div>
@@ -1018,6 +1062,7 @@ class AssistLake extends HTMLElement{
          </section>
        </div>
      </main>`;
+   if(this._bodyHtml!==bodyHtml){this._bodyHtml=bodyHtml;this.bodyEl.innerHTML=bodyHtml}
    this.clock();
    if(this.dialog.open){
      this.dialog.innerHTML=`<div class="sheet-head"><h3>${esc(this.cfg.city||'天气')}预报</h3><button type="button" class="sheet-close" data-close-sheet>关闭</button></div>${this.weather()}`;
@@ -1029,7 +1074,12 @@ if(!customElements.get('assist-lake'))customElements.define('assist-lake',Assist
 
 // Energy uses the same lake surface and native HA statistics cards.
 const energyStyle = `
-#view{overflow-y:auto}
+#view{
+  position:relative;z-index:1;height:auto;
+  min-height:calc(100vh - var(--lake-top,0px) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
+  min-height:calc(100svh - var(--lake-top,0px) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
+  overflow:visible;overscroll-behavior-y:auto;
+}
 #screen.energy-screen{position:relative;width:100%;height:auto;min-height:100%;padding:17px 24px 24px;background:none;overflow:visible;transform:none}
 .energy-screen header{height:auto;min-height:79px;gap:12px}
 .energy-screen header h1{font-size:31px}
@@ -1094,13 +1144,33 @@ class AssistLakeEnergy extends HTMLElement {
    this.attachShadow({mode:'open'}).innerHTML='<style>'+style+energyStyle+'</style><div id="view"><div id="screen" class="b energy-screen"></div></div>';
    this.view=this.shadowRoot.querySelector('#view');
    this.screen=this.shadowRoot.querySelector('#screen');
-   this.resize=()=>{
-     const height=window.visualViewport?.height||window.innerHeight;
-     this.view.style.height=Math.max(180,Math.floor(height-Math.max(0,this.view.getBoundingClientRect().top)))+'px';
-     this.screen.classList.toggle('energy-narrow',this.view.clientWidth<720);
-     this.screen.classList.toggle('energy-tiny',this.view.clientWidth<350);
+   this._lastW=0;this._lakeTop=null;this._settleTimers=[];
+   this.resize=(forceTop=false)=>{
+     const w=Math.round(this.view.clientWidth);
+     if(!w)return;
+     if(!forceTop&&w===this._lastW)return;
+     this._lastW=w;
+     this.screen.classList.toggle('energy-narrow',w<720);
+     this.screen.classList.toggle('energy-tiny',w<350);
+     if(window.scrollY>=0){
+       const docTop=Math.max(0,Math.round(this.view.getBoundingClientRect().top+window.scrollY));
+       if(docTop!==this._lakeTop){
+         this._lakeTop=docTop;
+         this.view.style.setProperty('--lake-top',docTop+'px');
+       }
+     }
    };
-   this.observer=new ResizeObserver(this.resize);
+   this.onWinResize=()=>this.resize(false);
+   this.onOrient=()=>{this._scheduleSettle()};
+   this.observer=new ResizeObserver(this.onWinResize);
+ }
+ _clearSettle(){
+   this._settleTimers.splice(0).forEach(t=>t.type==='raf'?cancelAnimationFrame(t.id):clearTimeout(t.id));
+ }
+ _scheduleSettle(){
+   this._clearSettle();
+   this._settleTimers.push({type:'raf',id:requestAnimationFrame(()=>this.resize(true))});
+   this._settleTimers.push({type:'to',id:setTimeout(()=>this.resize(true),300)});
  }
  setConfig(config){
    if(!Array.isArray(config.meters)||![3,4].includes(config.meters.length)||!Array.isArray(config.plots)||config.plots.length!==2||!config.month_day||!/^\/[\w-]+\/[\w-]+$/.test(config.home))throw Error('能耗配置不完整');
@@ -1116,8 +1186,8 @@ class AssistLakeEnergy extends HTMLElement {
    this.clock();this.update();
  }
  set hass(hass){this.h=hass;this.update()}
- connectedCallback(){this.observer.observe(this.view);window.addEventListener('resize',this.resize);window.visualViewport?.addEventListener('resize',this.resize);this.timer=setInterval(()=>{this.clock();this.resize();this.update()},30000);this.resize();this.update()}
- disconnectedCallback(){this.observer.disconnect();window.removeEventListener('resize',this.resize);window.visualViewport?.removeEventListener('resize',this.resize);clearInterval(this.timer)}
+ connectedCallback(){this._lastW=0;this.observer.observe(this.view);window.addEventListener('resize',this.onWinResize);window.addEventListener('orientationchange',this.onOrient);this.timer=setInterval(()=>{this.clock();this.update()},30000);this.resize(true);this._scheduleSettle();this.update()}
+ disconnectedCallback(){this.observer.disconnect();window.removeEventListener('resize',this.onWinResize);window.removeEventListener('orientationchange',this.onOrient);this._clearSettle();clearInterval(this.timer)}
  clock(){const date=new Date();const time=this.screen.querySelector('time');if(time)time.textContent=date.toTimeString().slice(0,5)+'　'+(date.getMonth()+1)+'月'+date.getDate()+'日　星期'+week[date.getDay()]}
  value(id){const state=this.h.states[id];return state&&state.state.trim()&&valid(Number(state.state))?esc(state.state):'—'}
  weekly(m,date){
@@ -1199,8 +1269,13 @@ if(!customElements.get('assist-lake-energy'))customElements.define('assist-lake-
 
 // Per-room single-light dashboard (isolated from AssistLakeEnergy).
 const lightsStyle = `
-#view.l-view{background:#151931 url(/assist_router/lake.jpg?v=3.4.0) center/cover no-repeat;overflow-x:hidden;overflow-y:auto}
-#view.l-view::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:linear-gradient(180deg,rgba(14,18,40,.54) 0%,rgba(14,18,40,.18) 32%,rgba(12,14,30,.46) 100%)}
+#view.l-view{
+  position:relative;z-index:1;height:auto;
+  min-height:calc(100vh - var(--lake-top,0px) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
+  min-height:calc(100svh - var(--lake-top,0px) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
+  overflow:visible;overscroll-behavior-y:auto;
+  background:linear-gradient(180deg,rgba(14,18,40,.54) 0%,rgba(14,18,40,.18) 32%,rgba(12,14,30,.46) 100%),#151931 url(/assist_router/lake.jpg?v=3.4.0) center/cover no-repeat;
+}
 #screen.l-screen{
   position:relative;z-index:1;left:auto;top:auto;width:100%;max-width:1480px;
   height:auto;min-height:100%;margin:0 auto;transform:none;background:none;overflow:visible;
@@ -1211,6 +1286,7 @@ const lightsStyle = `
   --on:#fff8f0f6;--onInk:#3c271d;--onMuted:#826553;--radius:18px;
 }
 #screen.l-screen::before{display:none}
+.l-screen #hdr,.l-screen .l-sections{overflow-x:clip}
 .l-screen header{height:auto;min-height:44px;margin-bottom:12px;gap:10px}
 .l-title{display:flex;align-items:center;gap:9px;text-shadow:0 2px 10px rgba(15,12,34,.35);white-space:nowrap}
 .l-title svg{width:27px;height:27px;color:#ffd08a}
@@ -1222,11 +1298,12 @@ const lightsStyle = `
 .l-btn.home svg{color:#c9731e}
 .l-btn.off-all{background:rgba(255,177,90,.18);color:#ffe0b2}
 .l-btn svg{width:16px;height:16px}
-.l-filter-wrap{position:sticky;top:6px;z-index:12;margin:0 -2px 14px;padding:5px;border-radius:16px;background:rgba(19,17,38,.84);box-shadow:var(--edge),0 8px 22px rgba(0,0,0,.32);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+.l-filter-wrap{position:sticky;top:var(--sticky-top,6px);z-index:12;margin:0 -2px 14px;padding:5px;border-radius:16px;background:rgba(19,17,38,.92);box-shadow:var(--edge),0 8px 22px rgba(0,0,0,.32);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
 .l-filters{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
 .l-filters::-webkit-scrollbar{display:none}
 .l-chip{display:inline-flex;align-items:center;gap:5px;height:33px;padding:0 12px;border-radius:11px;font-size:12.5px;font-weight:560;color:rgba(255,255,255,.82);white-space:nowrap;flex-shrink:0;background:rgba(255,255,255,.06)}
 .l-chip .dot{width:6px;height:6px;border-radius:50%;background:#ffae42;box-shadow:0 0 7px #ffae42}
+.l-chip [hidden]{display:none!important}
 .l-chip .num{font-size:11px;opacity:.78}
 .l-chip.active{background:var(--on);color:var(--onInk);font-weight:650}
 .l-chip.active .num{opacity:.85;color:var(--onMuted)}
@@ -1282,15 +1359,18 @@ const lightsStyle = `
 class AssistLakeLights extends HTMLElement{
  constructor(){
    super();
-   this.attachShadow({mode:'open'}).innerHTML='<style>'+style+lightsStyle+'</style><div id="view" class="l-view"><div id="screen" class="b l-screen"><div id="content"></div><div class="hint" role="status"></div></div></div>';
+   this.attachShadow({mode:'open'}).innerHTML='<style>'+style+lightsStyle+'</style><div id="view" class="l-view"><div id="screen" class="b l-screen"><div id="hdr"></div><div class="l-filter-wrap"><div class="l-filters"></div></div><div class="l-sections"></div><div class="hint" role="status"></div></div></div>';
    this.screen=this.shadowRoot.querySelector('#screen');
-   this.content=this.shadowRoot.querySelector('#content');
+   this.hdrEl=this.shadowRoot.querySelector('#hdr');
+   this.filtersEl=this.shadowRoot.querySelector('.l-filters');
+   this.sectionsEl=this.shadowRoot.querySelector('.l-sections');
    this.hintEl=this.shadowRoot.querySelector('.hint');
    this.view=this.screen.parentElement;
-   this.filter='all';this.pending=new Set();this.watched=[];
-   this.resize=()=>this.fitLakeViewport();
+   this.filter='all';this.pending=new Set();this.watched=[];this.chipMap=new Map();
+   this._lastW=0;this._lakeTop=null;this._hdrHtml='';this._secHtml='';this._settleTimers=[];
+   this.resize=()=>this.fitLakeViewport(false);
+   this.onOrient=()=>{this._scheduleSettle()};
    this.observer=new ResizeObserver(this.resize);
-   this.visibility=new IntersectionObserver(this.resize,{threshold:[0,1]});
    this.screen.addEventListener('click',e=>{
      const btn=e.target.closest('button');
      if(!btn)return;
@@ -1333,7 +1413,41 @@ class AssistLakeLights extends HTMLElement{
    const ids=[];
    cfg.areas.forEach(a=>a.lights.forEach(l=>ids.push(l.entity)));
    this.watched=[...new Set(ids)];
+   this._buildFilterChips();
    this.render();
+ }
+ _buildFilterChips(){
+   this.chipMap.clear();
+   const defs=[
+     {id:'lit',name:'亮着',lit:true},
+     {id:'all',name:'全部',lit:false},
+     ...this.cfg.areas.map(a=>({id:a.id,name:a.name,lit:false}))
+   ];
+   this.filtersEl.innerHTML=defs.map(d=>`<button type="button" class="l-chip${d.lit?' lit-tab':''}" data-filter="${esc(d.id)}"><i class="dot" hidden></i><span class="lbl">${esc(d.name)}</span><span class="num"></span></button>`).join('');
+   this.filtersEl.querySelectorAll('button[data-filter]').forEach(btn=>{
+     this.chipMap.set(btn.dataset.filter,{
+       btn,
+       dot:btn.querySelector('.dot'),
+       num:btn.querySelector('.num')
+     });
+   });
+ }
+ _syncFilterChips(total,totalOn){
+   const sync=(id,cnt,showDot,showNum)=>{
+     const rec=this.chipMap.get(id);
+     if(!rec)return;
+     rec.btn.classList.toggle('active',this.filter===id);
+     rec.dot.hidden=!showDot;
+     const txt=showNum?String(cnt):'';
+     if(rec.num.textContent!==txt)rec.num.textContent=txt;
+     rec.num.hidden=!showNum;
+   };
+   sync('lit',totalOn,totalOn>0,true);
+   sync('all',total,false,true);
+   this.cfg.areas.forEach(a=>{
+     const on=a.lights.filter(l=>this.st(l.entity)?.state==='on').length;
+     sync(a.id,on,on>0,on>0);
+   });
  }
  set hass(h){
    const prev=this.h;this.h=h;
@@ -1341,25 +1455,44 @@ class AssistLakeLights extends HTMLElement{
    if(!prev||this.watched.some(id=>prev.states[id]!==h.states[id]))this.render();
  }
  connectedCallback(){
-   this.visibility.observe(this.view);this.observer.observe(this.view);window.addEventListener('resize',this.resize);
-   window.visualViewport?.addEventListener('resize',this.resize);
-   this.fitLakeViewport();this.render();
+   this._lastW=0;
+   this.observer.observe(this.view);
+   window.addEventListener('resize',this.resize);
+   window.addEventListener('orientationchange',this.onOrient);
+   this.fitLakeViewport(true);this._scheduleSettle();this.render();
  }
  disconnectedCallback(){
-   this.visibility.disconnect();this.observer.disconnect();window.removeEventListener('resize',this.resize);
-   window.visualViewport?.removeEventListener('resize',this.resize);
+   this.observer.disconnect();
+   window.removeEventListener('resize',this.resize);
+   window.removeEventListener('orientationchange',this.onOrient);
+   this._clearSettle();
  }
- fitLakeViewport(){
-   const rect=this.view.getBoundingClientRect();
-   const w=this.view.clientWidth;
+ _clearSettle(){
+   this._settleTimers.splice(0).forEach(t=>t.type==='raf'?cancelAnimationFrame(t.id):clearTimeout(t.id));
+ }
+ _scheduleSettle(){
+   this._clearSettle();
+   this._settleTimers.push({type:'raf',id:requestAnimationFrame(()=>this.fitLakeViewport(true))});
+   this._settleTimers.push({type:'to',id:setTimeout(()=>this.fitLakeViewport(true),300)});
+ }
+ fitLakeViewport(forceTop=false){
+   const w=Math.round(this.view.clientWidth);
    if(!w)return;
-   const viewport=window.visualViewport;
-   const height=viewport?.scale===1?viewport.height:window.innerHeight;
-   this.view.style.height=Math.max(180,Math.floor(height-Math.max(0,rect.top)))+'px';
+   const widthChanged=w!==this._lastW;
+   if(!forceTop&&!widthChanged)return;
+   this._lastW=w;
    let cls='b l-screen';
    if(w<640)cls+=' l-phone';
    else if(w<1200)cls+=' l-tablet';
-   this.screen.className=cls;
+   if(this.screen.className!==cls)this.screen.className=cls;
+   if(window.scrollY>=0){
+     const docTop=Math.max(0,Math.round(this.view.getBoundingClientRect().top+window.scrollY));
+     if(docTop!==this._lakeTop){
+       this._lakeTop=docTop;
+       this.view.style.setProperty('--lake-top',docTop+'px');
+       this.view.style.setProperty('--sticky-top',(docTop+6)+'px');
+     }
+   }
  }
  st(id){return this.h?.states?.[id]}
  ok(id){const s=this.st(id);return !!s&&!['unavailable','unknown'].includes(s.state)}
@@ -1405,14 +1538,7 @@ class AssistLakeLights extends HTMLElement{
    if(!this.isConnected||!this.cfg||!this.h||this.drag)return;
    const total=this.watched.length;
    const totalOn=this.watched.filter(id=>this.st(id)?.state==='on').length;
-   const chips=[
-     `<button type="button" class="l-chip lit-tab ${this.filter==='lit'?'active':''}" data-filter="lit">${totalOn?'<i class="dot"></i>':''}亮着 <span class="num">${totalOn}</span></button>`,
-     `<button type="button" class="l-chip ${this.filter==='all'?'active':''}" data-filter="all">全部 <span class="num">${total}</span></button>`,
-     ...this.cfg.areas.map(a=>{
-       const on=a.lights.filter(l=>this.st(l.entity)?.state==='on').length;
-       return `<button type="button" class="l-chip ${this.filter===a.id?'active':''}" data-filter="${esc(a.id)}">${on?'<i class="dot"></i>':''}${esc(a.name)}${on?' <span class="num">'+on+'</span>':''}</button>`;
-     })
-   ].join('');
+   this._syncFilterChips(total,totalOn);
    const visible=this.cfg.areas
      .filter(a=>this.filter==='all'||this.filter==='lit'||a.id===this.filter)
      .map(a=>({...a,items:a.lights.filter(l=>this.filter!=='lit'||this.st(l.entity)?.state==='on')}))
@@ -1434,16 +1560,15 @@ class AssistLakeLights extends HTMLElement{
      }).join('');
      return `<section class="l-sec"><div class="l-head"><h2>${esc(a.full_name||a.name)} <span class="stat">${onCnt} / ${a.lights.length} 亮着</span></h2><button type="button" class="l-area-off" data-area-off="${esc(a.id)}" ${onCnt?'':'disabled'}>本区全关</button></div><div class="l-grid">${cards}</div></section>`;
    }).join(''):`<div class="l-empty"><strong>全屋单灯已全部关闭</strong>当前没有亮着的灯，点上方「全部」或区域标签可随时开启。</div>`;
-   this.content.innerHTML=`
-     <header>
+   const hdrHtml=`<header>
        <div class="l-title">${icon('bulb')}<h1>全屋单灯</h1><span class="l-count">${totalOn} 盏亮着</span></div>
        <div class="l-actions">
          ${totalOn?`<button type="button" class="l-btn off-all" data-all-off="1">${icon('power')}全关</button>`:''}
          ${/^\/[\w-]+\/[\w-]+$/.test(this.cfg.home||'')?`<button type="button" class="l-btn home" data-home-nav="1">${icon('home')}返回首页</button>`:''}
        </div>
-     </header>
-     <div class="l-filter-wrap"><div class="l-filters">${chips}</div></div>
-     <div class="l-sections">${body}</div>`;
+     </header>`;
+   if(this._hdrHtml!==hdrHtml){this._hdrHtml=hdrHtml;this.hdrEl.innerHTML=hdrHtml}
+   if(this._secHtml!==body){this._secHtml=body;this.sectionsEl.innerHTML=body}
  }
  getCardSize(){return 8}
 }
