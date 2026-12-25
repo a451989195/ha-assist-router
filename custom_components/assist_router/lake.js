@@ -291,6 +291,10 @@ up:'<path d="m5 15 7-7 7 7"/>',down:'<path d="m5 9 7 7 7-7"/>',stop:'<rect x="6"
 power:'<path d="M12 2v9M7 5a9 9 0 1 0 10 0"/>',plus:'<path d="M5 12h14m-7-7v14"/>',minus:'<path d="M5 12h14"/>',
 snow:'<path d="M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3M9 20l3-3 3 3M3 11l4-2-1-4M21 13l-4 2 1 4M6 19l1-4-4-2M18 5l-1 4 4 2"/>',
 left:'<path d="m15 5-7 7 7 7"/>',right:'<path d="m9 5 7 7-7 7"/>',
+sofa:'<path d="M4 11V8a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3M3 11a2 2 0 0 1 2 2v4h14v-4a2 2 0 0 1 2-2M5 17v2m14-2v2"/>',
+bed:'<path d="M3 18v-7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v7M3 14h18M7 9V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2"/>',
+book:'<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v18H6.5A2.5 2.5 0 0 1 4 18.5ZM20 5.5A2.5 2.5 0 0 0 17.5 3H12v18h5.5a2.5 2.5 0 0 0 2.5-2.5Z"/>',
+coffee:'<path d="M4 9h12v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9ZM16 10h2a3 3 0 0 1 0 6h-2M7 4c0 1.5 1 1.5 1 3M11 4c0 1.5 1 1.5 1 3"/>',
 };
 const icon=(id,extra='')=>'<svg class="ico '+extra+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+symbols[id]+'</svg>';
 const sym=id=>'<span class="sym">'+icon(id)+'</span>';
@@ -351,31 +355,315 @@ function slider(i,label,val,enabled){
  return `<div class="level"><i style="width:${val}%"></i></div><input class="slide" data-i="${i}" aria-label="${esc(label)}" type="range" min="0" max="100" value="${val}" ${enabled?'':'disabled'}>`;
 }
 
+// Home v3.5.12 responsive multi-device stylesheet (isolated from AssistLakeEnergy).
+const homeStyle = `
+#view.v4-view{background:#151931 url(/assist_router/lake.jpg?v=3.4.0) center/cover no-repeat;overflow-x:hidden;overflow-y:auto}
+#view.v4-view::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:linear-gradient(180deg,rgba(14,18,40,.52) 0%,rgba(14,18,40,.14) 30%,rgba(12,14,30,.40) 100%)}
+#screen.v4{
+  position:relative;z-index:1;left:auto;top:auto;width:100%;max-width:1520px;
+  height:auto;min-height:100%;margin:0 auto;transform:none;background:none;overflow:visible;
+  display:flex;flex-direction:column;padding:12px 22px 18px;
+  --tile:rgba(16,18,36,.58);--edge:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.10);
+  --shadow:0 8px 24px rgba(8,8,24,.22);--glass:blur(16px) saturate(132%);
+  --chip:rgba(22,19,44,.52);--sub:rgba(255,255,255,.78);--muted:rgba(255,255,255,.58);
+  --line:rgba(255,255,255,.12);--radius:20px;--gap:9px;--track:rgba(255,255,255,.22);
+  --control:rgba(255,255,255,.12);--iconBg:rgba(255,255,255,.11);--on:#fff8f0f6;--onInk:#3c271d;--onMuted:#826553;
+}
+#screen.v4::before{display:none}
+#screen.v4 #content{display:flex;flex-direction:column;flex:1;min-height:0;width:100%}
+.v4 .top{height:20px;font-size:12.5px;font-weight:540;margin-bottom:6px;flex-shrink:0;text-shadow:0 1px 6px rgba(18,14,36,.45)}
+.v4 header{height:auto;min-height:54px;margin-bottom:12px;gap:12px;flex-shrink:0}
+.v4 .h-left{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
+.v4 .title{gap:9px;text-shadow:0 2px 10px rgba(15,12,34,.35)}
+.v4 .title svg{width:30px;height:30px}
+.v4 h1{font-size:28px;font-weight:670;letter-spacing:-.8px}
+.v4 .metas{gap:7px;flex-wrap:wrap}
+.v4 .chip{height:36px;padding:0 12px;font-size:12.5px;font-weight:520;gap:6px;border-radius:999px}
+.v4 .chip svg{width:16px;height:16px}
+.v4 .chip.ok .ico{color:#77ecc6}
+.v4 .chip.warn{background:rgba(122,42,46,.78);color:#ffe4be}
+.v4 .chip.warn .ico{color:#ffbd78}
+.v4 .h-right{display:flex;align-items:center;gap:9px;flex-shrink:0}
+.v4 .energy{height:40px;padding:0 14px;font-size:13.5px;font-weight:620;box-shadow:0 4px 14px rgba(10,10,25,.24)}
+.v4 .weather-pill{
+  display:flex;align-items:center;gap:9px;height:44px;padding:4px 12px 4px 13px;
+  border-radius:16px;background:rgba(28,24,48,.62);box-shadow:var(--edge);
+  -webkit-backdrop-filter:var(--glass);backdrop-filter:var(--glass);text-align:left;white-space:nowrap;
+}
+.v4 .weather-pill .w-text{display:flex;flex-direction:column;gap:1px}
+.v4 .weather-pill strong{font-size:14px;font-weight:620;letter-spacing:-.2px}
+.v4 .weather-pill small{font-size:11px;color:var(--sub)}
+.v4 .weather-pill .wi,.v4 .weather-pill .bigicon{width:30px;height:30px}
+.v4 .jump-bar{display:none}
+
+.v4 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(372px,0.90fr) minmax(0,1.18fr);gap:16px;align-items:stretch}
+.v4 .col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.v4 .sec-block{display:flex;flex-direction:column;min-width:0}
+.v4 .sec-block.grow{flex:1;min-height:0}
+.v4 .sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding:0 2px;min-height:28px}
+.v4 .sec-head h2{margin:0;padding:0;font-size:16.5px;font-weight:640;letter-spacing:-.3px;line-height:1.25}
+.v4 .sec-head .meta{font-size:12px;color:rgba(255,255,255,.84);font-weight:500;margin-left:auto}
+.v4 .seg{
+  display:inline-flex;align-items:center;padding:3px;border-radius:999px;
+  background:rgba(16,18,36,.58);box-shadow:var(--edge);-webkit-backdrop-filter:var(--glass);backdrop-filter:var(--glass);
+}
+.v4 .seg button{height:26px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:560;color:rgba(255,255,255,.76);white-space:nowrap}
+.v4 .seg button[aria-pressed="true"]{background:rgba(255,248,240,.94);color:#3c271d;font-weight:640;box-shadow:0 2px 8px rgba(0,0,0,.22)}
+
+/* Climate Cards */
+.v4 .room-list{display:grid;grid-template-rows:repeat(4,minmax(84px,1fr));gap:var(--gap);flex:1}
+.v4 .room-card{padding:11px 14px;display:flex;flex-direction:column;justify-content:center;gap:8px}
+.v4 .room-card.heating{background:linear-gradient(135deg,rgba(255,152,66,.20),rgba(16,18,36,.58) 58%);box-shadow:inset 0 1px 0 rgba(255,212,155,.32),inset 0 0 0 1px rgba(255,176,90,.24),var(--shadow)}
+.v4 .room-card.ac-on{background:linear-gradient(135deg,rgba(98,198,255,.20),rgba(16,18,36,.58) 58%);box-shadow:inset 0 1px 0 rgba(168,225,255,.30),inset 0 0 0 1px rgba(108,200,255,.24),var(--shadow)}
+.v4 .room-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.v4 .room-id{display:inline-flex;align-items:center;gap:7px;min-width:0;text-align:left}
+.v4 .room-id .ico{width:17px;height:17px;color:#ffcf8e;opacity:.92}
+.v4 .room-id strong{font-size:15px;font-weight:630;letter-spacing:-.2px;white-space:nowrap}
+.v4 .room-badges{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.v4 .load-pill{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;font-size:11.5px;font-weight:560;background:rgba(255,255,255,.09);color:var(--sub);white-space:nowrap}
+.v4 .load-pill .dot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.45)}
+.v4 .load-pill.on{background:rgba(255,152,66,.22);color:#ffd7a1;box-shadow:inset 0 0 0 1px rgba(255,176,90,.35)}
+.v4 .load-pill.on .dot{background:#ffad48;box-shadow:0 0 8px #ffad48}
+.v4 .ac-toggle{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 9px;border-radius:999px;font-size:11.5px;font-weight:540;background:rgba(255,255,255,.09);color:var(--sub);white-space:nowrap}
+.v4 .ac-toggle.active{background:rgba(82,190,255,.24);color:#b7e9ff;box-shadow:inset 0 0 0 1px rgba(108,200,255,.35)}
+.v4 .ac-toggle svg{width:13px;height:13px}
+.v4 .ac-toggle .chev{transition:transform .18s ease;opacity:.75}
+.v4 .ac-toggle[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.v4 .room-main{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.v4 .room-temp{display:flex;align-items:baseline;gap:6px}
+.v4 .room-temp .lbl{font-size:11.5px;color:var(--muted);font-weight:500}
+.v4 .room-temp .val{font-size:27px;font-weight:600;letter-spacing:-1px;line-height:1}
+.v4 .room-temp .val small{font-size:14px;font-weight:500;opacity:.82;margin-left:1px}
+.v4 .floor-ctl{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.v4 .floor-ctl .lbl{font-size:11.5px;color:var(--sub);white-space:nowrap}
+.v4 .stepper{display:inline-flex;align-items:center;gap:4px;padding:3px;border-radius:999px;background:rgba(255,255,255,.09);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.v4 .stepper button{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.12);color:#fff}
+.v4 .stepper button svg{width:15px;height:15px}
+.v4 .stepper output{min-width:46px;text-align:center;font-size:15.5px;font-weight:640;color:#ffe2bc}
+.v4 .ac-drawer{margin-top:4px;padding-top:9px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.v4 .ac-modes{display:flex;align-items:center;gap:5px}
+.v4 .ac-modes button{height:30px;padding:0 11px;border-radius:11px;font-size:12px;font-weight:560;background:rgba(255,255,255,.10);color:var(--sub)}
+.v4 .ac-modes button.sel{background:#ffd28d;color:#2f1f10;font-weight:640}
+.v4 .ac-modes button.sel.cool{background:#9ae0ff;color:#0e2538}
+.v4 .ac-stepper{display:inline-flex;align-items:center;gap:4px}
+.v4 .ac-stepper button{width:30px;height:30px;border-radius:10px;display:grid;place-items:center;background:rgba(255,255,255,.12)}
+.v4 .ac-stepper button svg{width:14px;height:14px}
+.v4 .ac-stepper span{min-width:38px;text-align:center;font-size:13.5px;font-weight:600}
+
+/* Bath & Coffee (Left Bottom) */
+.v4 .appliance-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
+.v4 .appliance-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.v4 .app-tile{display:flex;flex-direction:column;justify-content:space-between;width:100%;height:142px;padding:13px 12px;text-align:left}
+.v4 .app-top{display:flex;align-items:center;justify-content:space-between;width:100%}
+.v4 .app-top .badge-dot{font-size:11px;color:var(--muted)}
+.v4 .app-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.v4 .app-body .caption{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v4 .app-body .sub{font-size:11.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+.v4 .panel.on-bath{background:linear-gradient(145deg,rgba(98,196,255,.26),rgba(18,22,42,.66));box-shadow:inset 0 1px 0 rgba(175,228,255,.35),inset 0 0 0 1px rgba(108,200,255,.28),var(--shadow)}
+.v4 .panel.on-bath .sym{background:rgba(120,210,255,.25);color:#9ee2ff}
+.v4 .panel.on-coffee{background:var(--on);color:var(--onInk)}
+.v4 .panel.on-coffee .sub{color:var(--onMuted)}
+.v4 .panel.on-coffee .sym{background:#ffe9c2;color:#b96114}
+.v4 .panel.on-coffee .badge-dot{color:#b96114;font-weight:620}
+
+/* Lights 3x4 (Right Top) */
+.v4 .light-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(4,minmax(78px,1fr));gap:var(--gap);flex:1}
+.v4 .light-card{display:flex;flex-direction:column;position:relative}
+.v4 .light-btn{display:flex;align-items:center;gap:9px;width:100%;height:100%;padding:10px 11px;text-align:left;min-width:0}
+.v4 .light-card.dim .light-btn{height:calc(100% - 22px);padding-bottom:2px}
+.v4 .sym{width:34px;height:34px}
+.v4 .sym .ico{width:20px;height:20px}
+.v4 .txt{min-width:0;flex:1}
+.v4 .caption{font-size:13.5px;font-weight:600;line-height:1.25;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v4 .sub{font-size:11.5px;margin-top:2px}
+.v4 .light-card .level{left:12px;right:12px;bottom:10px;height:4.5px}
+.v4 .light-card .slide{height:26px;padding:0 12px}
+
+/* Curtains & Rack (Right Bottom) */
+.v4 .curtain-stack{display:flex;flex-direction:column;gap:var(--gap)}
+.v4 .rack-card{padding:10px 14px 18px;position:relative;display:flex;flex-direction:column;gap:6px;min-height:67px}
+.v4 .rack-hdr{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.v4 .hdr-btn{display:flex;align-items:center;gap:9px;min-width:0;flex:1;text-align:left}
+.v4 .rack-card .ctrl button{width:34px;height:32px;border-radius:11px}
+.v4 .rack-card .level{position:absolute;bottom:8px;left:14px;right:14px;height:4.5px}
+.v4 .rack-card .level i{background:var(--accent)}
+.v4 .rack-card .slide{height:22px;padding:0 14px}
+.v4 .curtain-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap)}
+.v4 .curtain-card{padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:66px}
+.v4 .curtain-card .sym{color:#ffcb87}
+.v4 .curtain-card .ctrl button{width:30px;height:30px;border-radius:10px}
+.v4 .ctrl button:before{inset:-3px -2px}
+
+/* Weather Modal Dialog (preserved across hass updates) */
+.v4 dialog.w-sheet{
+  margin:auto;padding:16px;border:0;border-radius:24px;width:min(520px,calc(100vw - 24px));
+  max-height:calc(100dvh - 36px);overflow:auto;
+  background:rgba(22,20,40,.96);color:#fff;box-shadow:0 24px 64px rgba(0,0,0,.55),var(--edge);
+  -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);
+}
+.v4 dialog.w-sheet::backdrop{background:rgba(8,8,18,.62);backdrop-filter:blur(4px)}
+.v4 .sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.v4 .sheet-head h3{font-size:17px;font-weight:640;margin:0}
+.v4 .sheet-close{height:32px;padding:0 13px;border-radius:999px;background:rgba(255,255,255,.14);font-size:13px}
+.v4 .w-sheet .panel.weather{box-shadow:none;background:rgba(255,255,255,.05);padding:12px 14px}
+.v4 .w-sheet .current{font-size:46px;margin:2px 0}
+.v4 .w-sheet .bigicon{height:76px;width:86px}
+.v4 .w-sheet .hourly{padding:9px 0}
+.v4 .w-sheet .chart{height:72px}
+.v4 .hint{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:30}
+
+/* Container-responsive: iPad Portrait (640px - 959px) */
+#screen.v4.v4-port{padding:12px 18px 20px}
+.v4-port header{flex-wrap:wrap;gap:9px;min-height:auto;margin-bottom:10px}
+.v4-port .h-left{display:contents}
+.v4-port .title{order:1}
+.v4-port .h-right{order:2;margin-left:auto}
+.v4-port .metas{order:3;width:100%}
+.v4-port main{grid-template-columns:1fr;gap:12px}
+.v4-port .col{display:contents}
+.v4-port .sec-lights{order:1}
+.v4-port .sec-climate{order:2}
+.v4-port .sec-curtains{order:3}
+.v4-port .sec-appliances{order:4}
+.v4-port .light-grid{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(4,72px)}
+.v4-port .room-list{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto}
+.v4-port .room-card{min-height:84px;padding:10px 12px}
+.v4-port .room-temp .val{font-size:24px}
+.v4-port .room-temp .lbl{display:none}
+.v4-port .app-tile{height:88px;padding:10px 12px}
+
+/* Container-responsive: iPhone / Narrow (< 640px) */
+#screen.v4.v4-phone{padding:10px 12px max(24px,env(safe-area-inset-bottom));max-width:100%;overflow-x:clip}
+.v4-phone .top{display:none}
+.v4-phone header{flex-wrap:wrap;gap:8px;min-height:auto;margin-bottom:8px;width:100%}
+.v4-phone .h-left{display:contents}
+.v4-phone .title{order:1;min-width:0}
+.v4-phone .title svg{width:23px;height:23px}
+.v4-phone h1{font-size:22px}
+.v4-phone .h-right{order:2;margin-left:auto;gap:6px;min-width:0}
+.v4-phone .energy{height:34px;padding:0 10px;font-size:12.5px}
+.v4-phone .energy .chev-ico{display:none}
+.v4-phone .weather-pill{height:34px;padding:3px 9px;border-radius:12px;gap:5px}
+.v4-phone .weather-pill small{display:none}
+.v4-phone .weather-pill strong{font-size:12.5px}
+.v4-phone .weather-pill .wi,.v4-phone .weather-pill .bigicon{width:22px;height:22px}
+.v4-phone .metas{order:3;width:100%;display:flex;flex-wrap:wrap;gap:6px}
+.v4-phone .metas .chip{flex:1 1 auto;min-width:0;height:33px;padding:0 9px;font-size:11.5px;justify-content:center;gap:4px}
+.v4-phone .metas .chip svg{width:14px;height:14px}
+.v4-phone .jump-bar{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;width:100%;
+  position:sticky;top:6px;z-index:10;margin:2px 0 12px;padding:3px;
+  border-radius:14px;background:rgba(22,19,42,.86);box-shadow:var(--edge),0 6px 18px rgba(0,0,0,.3);
+  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+}
+.v4-phone .jump-bar button{height:34px;border-radius:11px;font-size:12.5px;font-weight:580;color:rgba(255,255,255,.82);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v4-phone .jump-bar button.active{background:rgba(255,248,240,.94);color:#3c271d;font-weight:650}
+.v4-phone main{grid-template-columns:minmax(0,1fr);gap:16px;width:100%}
+.v4-phone .col{display:contents}
+.v4-phone .sec-lights{order:1;scroll-margin-top:54px;min-width:0}
+.v4-phone .sec-climate{order:2;scroll-margin-top:54px;min-width:0}
+.v4-phone .sec-curtains{order:3;scroll-margin-top:54px;min-width:0}
+.v4-phone .sec-appliances{order:4;scroll-margin-top:54px;min-width:0}
+.v4-phone .light-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:none;width:100%}
+.v4-phone .light-card{height:74px;min-width:0}
+.v4-phone .light-btn{padding:9px 9px 2px;gap:7px}
+.v4-phone .sym{width:30px;height:30px}
+.v4-phone .sym .ico{width:18px;height:18px}
+.v4-phone .caption{font-size:13px}
+.v4-phone .light-card:not(.on) .slide{pointer-events:none}
+.v4-phone .room-list{grid-template-columns:minmax(0,1fr);grid-template-rows:none;width:100%}
+.v4-phone .room-card{padding:11px 12px;min-width:0}
+.v4-phone .room-top{gap:6px}
+.v4-phone .room-badges{gap:4px}
+.v4-phone .load-pill,.v4-phone .ac-toggle{height:23px;padding:0 7px;font-size:11px}
+.v4-phone .room-main{gap:8px}
+.v4-phone .room-temp{flex-direction:column;align-items:flex-start;gap:2px}
+.v4-phone .room-temp .val{font-size:25px}
+.v4-phone .room-temp .lbl{font-size:10.5px}
+.v4-phone .floor-ctl{gap:6px}
+.v4-phone .floor-ctl .lbl{font-size:11px}
+.v4-phone .stepper button{width:34px;height:34px}
+.v4-phone .stepper output{min-width:40px;font-size:15px}
+.v4-phone .curtain-pair{grid-template-columns:minmax(0,1fr)}
+.v4-phone .curtain-card .ctrl button,.v4-phone .rack-card .ctrl button{width:36px;height:32px}
+.v4-phone .appliance-grid{gap:7px}
+.v4-phone .app-tile{height:100px;padding:9px}
+.v4-phone .app-body .caption{font-size:12.5px}
+.v4-phone .app-body .sub{font-size:10.5px}
+.v4-tiny .floor-ctl .lbl{display:none}
+.v4-tiny .appliance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(hover:hover) and (pointer:fine){
+  .v4 .chip:hover{background:rgba(34,30,62,.70)}
+  .v4 .energy:hover{background:#fff}
+  .v4 .weather-pill:hover{background:rgba(40,34,66,.76)}
+  .v4 .stepper button:hover:not(:disabled),.v4 .ctrl button:hover:not(:disabled),.v4 .ac-modes button:hover,.v4 .ac-toggle:hover{background:rgba(255,255,255,.22)}
+}
+@media(prefers-reduced-transparency:reduce){#screen.v4{--tile:#252337;--glass:none}}
+`;
+
 class AssistLake extends HTMLElement{
  constructor(){
-   super();this.attachShadow({mode:'open'}).innerHTML='<style>'+style+'</style><div id="view"><div id="screen" class="b"></div></div>';
+   super();
+   this.attachShadow({mode:'open'}).innerHTML='<style>'+style+homeStyle+'</style><div id="view" class="v4-view"><div id="screen" class="b v4 v4-land"><div id="content"></div><dialog class="w-sheet"></dialog><div class="hint" role="status"></div></div></div>';
    this.screen=this.shadowRoot.querySelector('#screen');
+   this.content=this.shadowRoot.querySelector('#content');
+   this.dialog=this.shadowRoot.querySelector('dialog.w-sheet');
+   this.hintEl=this.shadowRoot.querySelector('.hint');
    this.view=this.screen.parentElement;
    this.daily=[];this.hourly=[];this.version=0;this.subs=[];this.pending=new Set();
+   this.climateView='floor';this.expandedAc=new Set();this.activeJump='lights';this.watched=[];
    this.resize=()=>this.fitLakeViewport();
    this.observer=new ResizeObserver(this.resize);
-   // HA can insert its toolbar after the panel has measured itself.
    this.visibility=new IntersectionObserver(this.resize,{threshold:[0,1]});
    this.screen.addEventListener("click",e=>{
+     const closeBtn=e.target.closest("button[data-close-sheet]");
+     if(closeBtn){this.dialog.close();return}
      const jump=e.target.closest("button[data-jump]");
      if(jump){
-       const col=this.screen.querySelectorAll(".col")[Number(jump.dataset.jump)];
-       this.view.scrollTop=Math.max(0,col.getBoundingClientRect().top-this.view.getBoundingClientRect().top+this.view.scrollTop-jump.parentElement.offsetHeight-12);
+       this.activeJump=jump.dataset.jump;
+       const target=this.content.querySelector('.sec-'+this.activeJump);
+       if(target){
+         const barH=jump.parentElement?.offsetHeight||0;
+         this.view.scrollTop=Math.max(0,target.getBoundingClientRect().top-this.view.getBoundingClientRect().top+this.view.scrollTop-barH-14);
+       }
+       this.content.querySelectorAll('.jump-bar button').forEach(b=>b.classList.toggle('active',b.dataset.jump===this.activeJump));
        return;
      }
+     const cv=e.target.closest("button[data-climate-view]");
+     if(cv){
+       this.climateView=cv.dataset.climateView;
+       this.expandedAc=this.climateView==='ac'?new Set([0,1,2,3]):new Set();
+       this.render();return;
+     }
+     const ex=e.target.closest("button[data-expand-ac]");
+     if(ex){
+       const k=Number(ex.dataset.expandAc);
+       if(this.expandedAc.has(k))this.expandedAc.delete(k);else this.expandedAc.add(k);
+       this.render();return;
+     }
+     const fl=e.target.closest("button[data-floor-idx]");
+     if(fl){this.stepFloor(Number(fl.dataset.floorIdx),Number(fl.dataset.delta));return}
+     const cof=e.target.closest("button[data-coffee]");
+     if(cof){this.toggleCoffee();return}
+     const eidBtn=e.target.closest("button[data-info-entity]");
+     if(eidBtn){this.infoEntity(eidBtn.dataset.infoEntity);return}
      const item=e.target.closest("button[data-act]");
-     if(item)this.run(Number(item.dataset.i),item.dataset.act);
+     if(item){
+       if(item.dataset.act==='weather-modal'){this.openWeatherSheet();return}
+       this.run(Number(item.dataset.i),item.dataset.act);
+     }
    });
+   this.dialog.addEventListener("click",e=>{if(e.target===this.dialog)this.dialog.close()});
    this.screen.addEventListener("input",e=>{
      if(!e.target.matches(".slide"))return;
      this.drag=true;
-     e.target.previousElementSibling.firstChild.style.width=e.target.value+"%";
-     e.target.parentElement.querySelector(".sub").textContent=e.target.value+"%";
+     const val=Number(e.target.value);
+     e.target.previousElementSibling.firstChild.style.width=val+"%";
+     const sub=e.target.parentElement.querySelector(".sub");
+     if(sub){
+       const idx=Number(e.target.dataset.i);
+       sub.textContent=idx===7?'高度 '+val+'%':val?'亮度 '+val+'%':'已关闭';
+     }
    });
    this.screen.addEventListener("change",e=>{
      if(!e.target.matches(".slide"))return;
@@ -387,19 +675,36 @@ class AssistLake extends HTMLElement{
    });
    this.screen.addEventListener("pointercancel",()=>{if(this.drag){this.drag=false;this.render()}});
    this.screen.addEventListener("contextmenu",e=>{
+     const cof=e.target.closest("button[data-coffee]");
+     if(cof&&this.cfg?.coffee?.switch){e.preventDefault();this.infoEntity(this.cfg.coffee.switch);return}
      const tile=e.target.closest("button[data-act='toggle']");
      if(tile){e.preventDefault();this.info(Number(tile.dataset.i))}
    });
  }
  setConfig(cfg){
    if(!Array.isArray(cfg.entities)||cfg.entities.length!==types.length||!types.every((t,i)=>typeof cfg.entities[i]==="string"&&cfg.entities[i].startsWith(t+".")))throw Error("首页设备配置不完整");
-   this.stop();this.daily=[];this.hourly=[];this.cfg=cfg;this.start();this.render();
+   if(cfg.floor_heating!==undefined){
+     if(!Array.isArray(cfg.floor_heating)||!cfg.floor_heating.every(r=>r&&typeof r.climate==='string'&&r.climate.startsWith('climate.')&&typeof r.target==='string'&&r.target.startsWith('number.')&&typeof r.load==='string'&&r.load.startsWith('binary_sensor.')))throw Error("地暖配置不完整");
+   }
+   if(cfg.coffee!==undefined){
+     if(!cfg.coffee||typeof cfg.coffee.switch!=='string'||!cfg.coffee.switch.startsWith('switch.'))throw Error("咖啡机配置不完整");
+   }
+   this.stop();this.daily=[];this.hourly=[];this.cfg=cfg;
+   const ids=[...cfg.entities];
+   (cfg.floor_heating||[]).forEach(r=>ids.push(r.climate,r.target,r.load));
+   if(cfg.coffee){
+     ids.push(cfg.coffee.switch);
+     if(cfg.coffee.power)ids.push(cfg.coffee.power);
+     if(cfg.coffee.energy)ids.push(cfg.coffee.energy);
+   }
+   this.watched=[...new Set(ids)];
+   this.start();this.render();
  }
  set hass(h){
    const prev=this.h;this.h=h;
    if(!this.cfg)return;
    if(prev?.connection!==h.connection){this.stop();this.start()}
-   if(!prev||this.cfg.entities.some(id=>prev.states[id]!==h.states[id]))this.render();
+   if(!prev||this.watched.some(id=>prev.states[id]!==h.states[id]))this.render();
  }
  connectedCallback(){
    this.visibility.observe(this.view);this.observer.observe(this.view);window.addEventListener("resize",this.resize);
@@ -435,34 +740,21 @@ class AssistLake extends HTMLElement{
    const viewport=window.visualViewport;
    const height=viewport?.scale===1?viewport.height:window.innerHeight;
    const h=Math.max(180,Math.floor(height-Math.max(0,rect.top)));
-   const finePointer=window.matchMedia('(hover:hover) and (pointer:fine)').matches;
-   const portrait=w>=740&&h>=885&&w/h<1.04;
-   const compact=finePointer||(!portrait&&(w<940||h<560));
    this.view.style.height=h+'px';
-   if(finePointer&&w>=940){
-     this.screen.className='b desktop';
-     this.screen.style.transform='none';
-     this.screen.style.top='0';
-     this.view.style.overflowY='auto';
-     return;
-   }
-   if(compact){
-     this.screen.className='b compact '+(w<640?'phone':'portrait')+(w<360?' small':'');
-     this.screen.style.transform='none';
-     this.screen.style.top='0';
-     this.view.style.overflowY='auto';
-     return;
-   }
-   const base=portrait?768:1024,bh=portrait?1024:768;
-   const sx=w/base,sy=Math.max(.76*sx,Math.min(h/bh,1.12*sx));
-   this.screen.className=portrait?'b portrait':'b';
-   this.screen.style.transform='scale('+sx+','+sy+')';
-   this.view.style.overflowY=bh*sy>h+1?'auto':'hidden';
-   this.screen.style.top=Math.max(0,(h-bh*sy)/2)+'px';
+   let cls='b v4 ';
+   if(w>=960)cls+='v4-land';
+   else if(w>=640)cls+='v4-port';
+   else cls+='v4-phone'+(w<360?' v4-tiny':'');
+   this.screen.className=cls;
+   this.screen.style.transform='none';
+   this.screen.style.top='0';
+   this.view.style.overflowY='auto';
  }
- state(i){return this.h.states[this.cfg.entities[i]]}
+ entityState(id){return id?this.h?.states?.[id]:undefined}
+ entityOk(id){const s=this.entityState(id);return !!s&&!['unavailable','unknown'].includes(s.state)}
+ state(i){return this.entityState(this.cfg.entities[i])}
  attr(i){return this.state(i)?.attributes||{}}
- ok(i){return !!this.state(i)&&!['unavailable','unknown'].includes(this.state(i).state)}
+ ok(i){return this.entityOk(this.cfg.entities[i])}
  canDim(i){
    const modes=this.attr(i).supported_color_modes;
    return i>=10&&i<10+fixtures.length&&Array.isArray(modes)&&
@@ -471,7 +763,35 @@ class AssistLake extends HTMLElement{
  allLightsOff(){return fixtures.every((_,i)=>this.state(i+10)?.state==='off')}
  name(i){return esc(this.cfg.labels?.[i]||this.attr(i).friendly_name||'设备')}
  battery(i){return this.ok(i)?pct(Number(this.state(i).state)):'—'}
- info(i){this.dispatchEvent(new CustomEvent('hass-more-info',{bubbles:true,composed:true,detail:{entityId:this.cfg.entities[i]}}))}
+ infoEntity(id){if(id)this.dispatchEvent(new CustomEvent('hass-more-info',{bubbles:true,composed:true,detail:{entityId:id}}))}
+ info(i){this.infoEntity(this.cfg.entities[i])}
+ showHint(msg){
+   this.hintEl.textContent=msg;
+   clearTimeout(this._hintTimer);
+   this._hintTimer=setTimeout(()=>{this.hintEl.textContent=''},3500);
+ }
+ async stepFloor(idx,delta){
+   const r=(this.cfg.floor_heating||[])[idx];
+   if(!r||!this.entityOk(r.target)||this.pending.has(r.target))return;
+   const st=this.entityState(r.target),a=st.attributes||{};
+   const cur=Number(st.state),step=Number(a.step)||1,min=Number(a.min??5),max=Number(a.max??90);
+   if(!valid(cur))return;
+   const next=Math.round((cur+delta*step)*10)/10;
+   if(next<min||next>max)return;
+   this.pending.add(r.target);
+   try{await this.h.callService('number','set_value',{entity_id:r.target,value:next})}
+   catch{this.showHint('地暖调温未确认，请检查设备状态')}
+   finally{this.pending.delete(r.target)}
+ }
+ async toggleCoffee(){
+   const id=this.cfg.coffee?.switch;
+   if(!id||!this.entityOk(id)||this.pending.has(id))return;
+   const service=this.entityState(id).state==='on'?'turn_off':'turn_on';
+   this.pending.add(id);
+   try{await this.h.callService('switch',service,{entity_id:id})}
+   catch{this.showHint('咖啡机操作未确认，请检查设备状态')}
+   finally{this.pending.delete(id)}
+ }
  async run(i,a,v){
    if(!this.cfg.entities[i])return;
    if(a==='info'){this.info(i);return}
@@ -488,8 +808,7 @@ class AssistLake extends HTMLElement{
      if(a==='toggle'){
        const turnOn=i===0?this.allLightsOff():this.state(i).state!=='on';
        service=turnOn?'turn_on':'turn_off';
-     }
-     else if(a==='set'&&this.canDim(i)&&valid(v)&&v>=0&&v<=100){
+     }else if(a==='set'&&this.canDim(i)&&valid(v)&&v>=0&&v<=100){
        service=v?'turn_on':'turn_off';if(v)data.brightness_pct=v;
      }
    }else if(domain==='cover'){
@@ -510,24 +829,39 @@ class AssistLake extends HTMLElement{
    if(!service)return;
    this.pending.add(i);
    try{await this.h.callService(domain,service,data)}
-   catch{const tip=this.screen.querySelector('.hint');tip.textContent='操作未确认，请检查设备状态';setTimeout(()=>tip.textContent='',3500)}
+   catch{this.showHint('操作未确认，请检查设备状态')}
    finally{this.pending.delete(i);if(a==='set')this.render()}
  }
  clock(){
-   const t=this.screen.querySelector('time');if(!t)return;
+   const t=this.content.querySelector('time');if(!t)return;
    const d=new Date();
    t.textContent=d.toTimeString().slice(0,5)+'　'+(d.getMonth()+1)+'月'+d.getDate()+'日　星期'+week[d.getDay()];
  }
  header(count){
    const door=this.ok(1)?esc(this.state(1).state):'未知';
-   const chip=(i,id,label,warn=false)=>btn(i,'info',icon(id)+label,this.name(i),true,'chip'+(warn?' warn':''));
+   const doorWarn=['已开锁','门未关','门虚掩'].includes(door);
+   const batWarn=[2,3].some(i=>this.ok(i)&&Number(this.state(i).state)<20);
+   const okW=this.ok(6),aW=this.attr(6),cW=this.state(6)?.state,d0=this.daily[0];
+   const wNow=okW?words[cW]||'天气':'暂无';
+   const wSub=okW&&d0?'高 '+deg(d0.temperature)+' / 低 '+deg(d0.templow):'点击查看预报';
    return `<div class="top"><time></time><div class="grp">iPad　${this.battery(4)}${icon('battery','battery')}</div></div>
-   <header><div class="title">${icon('home')}<h1>我的家</h1></div><div class="metas">
-     ${btn(0,'toggle',icon("bulb")+count+" 组灯亮着",this.allLightsOff()?"开启全屋灯光":"关闭全屋灯光",this.ok(0),"chip")}
-     ${chip(1,'lock','入户门'+door,['已开锁','门未关','门虚掩'].includes(door))}
-     ${chip(2,'battery','门锁 '+this.battery(2)+' · '+this.battery(3),[2,3].some(i=>this.ok(i)&&Number(this.state(i).state)<20))}
-     ${chip(4,'ipad','iPad '+this.battery(4))}
-   </div><div class="side">${btn(5,'energy',icon('chart')+'能耗'+icon('chev'),'能耗',true,'chip energy')}${btn(0,'info',icon('dots'),'全屋灯光详情',true,'chip round')}</div></header>`;
+   <header>
+     <div class="h-left">
+       <div class="title">${icon('home')}<h1>我的家</h1></div>
+       <div class="metas">
+         ${btn(0,'toggle',icon('bulb')+'<span>'+count+' 组灯亮着</span>',this.allLightsOff()?'开启全屋灯光':'关闭全屋灯光',this.ok(0),'chip')}
+         ${btn(1,'info',icon('lock')+'<span>入户门'+door+'</span>',this.name(1),true,'chip '+(doorWarn?'warn':'ok'))}
+         ${btn(2,'info',icon('battery')+'<span>门锁 '+this.battery(2)+' · '+this.battery(3)+'</span>',this.name(2),true,'chip'+(batWarn?' warn':''))}
+       </div>
+     </div>
+     <div class="h-right">
+       ${btn(5,'energy',icon('chart')+'<span>能耗</span>'+icon('chev','chev-ico'),'能耗',true,'chip energy')}
+       <button type="button" class="weather-pill" data-i="6" data-act="weather-modal" aria-label="展开天气预报">
+         <div class="w-text"><strong>${esc(this.cfg.city||'天气')} ${okW?deg(aW.temperature):'—'} ${wNow}</strong><small>${wSub}</small></div>
+         ${okW?glyph(cW):''}
+       </button>
+     </div>
+   </header>`;
  }
  weather(){
    const ok=this.ok(6),a=this.attr(6),c=this.state(6)?.state,d=this.daily[0];
@@ -538,45 +872,150 @@ class AssistLake extends HTMLElement{
    const hours=this.hourly.map(r=>`<div>${new Date(r.datetime).getHours()}时${glyph(r.condition)}<b>${deg(r.temperature)}</b><small>${pct(r.precipitation_probability)}</small></div>`).join('');
    return '<div class="panel weather">'+btn(6,'info',head,'天气详情',true,'weatherhead')+(ok?'<div class="hourly" tabindex="0" aria-label="逐小时预报">'+(hours||'暂无逐小时预报')+'</div>'+chart(this.daily)+source:'<div>天气暂不可用</div>')+'</div>';
  }
+ openWeatherSheet(){
+   this.dialog.innerHTML=`<div class="sheet-head"><h3>${esc(this.cfg.city||'天气')}预报</h3><button type="button" class="sheet-close" data-close-sheet>关闭</button></div>${this.weather()}`;
+   if(!this.dialog.open)this.dialog.showModal();
+ }
+ roomCard(r,idx){
+   const acIdx=Number.isInteger(r.ac_index)?r.ac_index:22+idx;
+   const acOk=this.ok(acIdx),acSt=this.state(acIdx)?.state,acAttrs=this.attr(acIdx),acActive=acOk&&acSt!=='off';
+   const cAttrs=this.entityState(r.climate)?.attributes||{};
+   const roomTemp=valid(cAttrs.current_temperature)?cAttrs.current_temperature:(acOk&&valid(acAttrs.current_temperature)?acAttrs.current_temperature:null);
+   const tOk=this.entityOk(r.target),tSt=this.entityState(r.target),tAttrs=tSt?.attributes||{};
+   const tVal=tOk?Number(tSt.state):NaN,tMin=Number(tAttrs.min??5),tMax=Number(tAttrs.max??90);
+   const lOk=this.entityOk(r.load),heating=lOk&&this.entityState(r.load).state==='on';
+   const expanded=this.expandedAc.has(idx);
+   const acLabel=!acOk?'空调·不可用':acActive?(modes[acSt]||'运行')+' '+deg(acAttrs.temperature):'空调·关';
+   const cardCls=acActive?'ac-on':(heating?'heating':'');
+   const roomIco=symbols[r.icon]?r.icon:(['sofa','bed','bed','book'][idx]||'home');
+   const acDrawer=expanded?`<div class="ac-drawer">
+     <div class="ac-modes">
+       ${['off','cool','heat'].map((m,k)=>btn(acIdx,m,k===0?'关':k===1?'制冷':'制热',k?modes[m]:'关闭',acOk&&acAttrs.hvac_modes?.includes(m)===true,acActive&&m===acSt?'sel'+(m==='cool'?' cool':''):(!acActive&&m==='off'&&acOk?'sel':''))).join('')}
+       ${btn(acIdx,'info',icon('dots'),this.name(acIdx)+'详情',true,'')}
+     </div>
+     <div class="ac-stepper">
+       ${btn(acIdx,'minus',icon('minus'),'空调降温',acActive&&valid(acAttrs.temperature)&&acAttrs.temperature>acAttrs.min_temp)}
+       <span>${acActive?deg(acAttrs.temperature):'—'}</span>
+       ${btn(acIdx,'plus',icon('plus'),'空调升温',acActive&&valid(acAttrs.temperature)&&acAttrs.temperature<acAttrs.max_temp)}
+     </div>
+   </div>`:'';
+   return `<div class="panel room-card ${cardCls}">
+     <div class="room-top">
+       <button type="button" class="room-id" data-info-entity="${esc(r.target)}" aria-label="${esc(r.name)}地暖设定详情">${icon(roomIco)}<strong>${esc(r.name)}</strong></button>
+       <div class="room-badges">
+         <span class="load-pill ${heating?'on':''}"><i class="dot"></i>${!lOk?'状态未知':heating?'地暖加热中':'地暖待机'}</span>
+         <button type="button" class="ac-toggle ${acActive?'active':''}" data-expand-ac="${idx}" aria-expanded="${expanded}">${icon('air')}<span>${esc(acLabel)}</span>${icon('down','chev')}</button>
+       </div>
+     </div>
+     <div class="room-main">
+       <div class="room-temp">
+         <span class="val">${roomTemp!==null?roomTemp.toFixed(1)+'<small>°C</small>':'—'}</span>
+         <span class="lbl">当前室温</span>
+       </div>
+       <div class="floor-ctl">
+         <span class="lbl">地暖</span>
+         <div class="stepper" role="group" aria-label="${esc(r.name)}地暖温度">
+           <button type="button" data-floor-idx="${idx}" data-delta="-1" aria-label="降低地暖温度" ${tOk&&valid(tVal)&&tVal>tMin?'':'disabled'}>${icon('minus')}</button>
+           <output>${tOk&&valid(tVal)?Math.round(tVal)+'°':'—'}</output>
+           <button type="button" data-floor-idx="${idx}" data-delta="1" aria-label="升高地暖温度" ${tOk&&valid(tVal)&&tVal<tMax?'':'disabled'}>${icon('plus')}</button>
+         </div>
+       </div>
+     </div>
+     ${acDrawer}
+   </div>`;
+ }
+ legacyAc(i){
+   const a=this.attr(i),ok=this.ok(i),state=this.state(i)?.state,active=ok&&state!=='off',name=this.name(i);
+   return `<div class="panel room-card ${active?'ac-on':''}">
+     <div class="room-top">
+       ${btn(i,'info',icon('air')+'<strong>'+name+'</strong>',name,true,'room-id')}
+       <span class="load-pill ${active?'on':''}">${ok?(modes[state]||state):'不可用'}</span>
+     </div>
+     <div class="ac-drawer" style="margin:0;padding:0;border:0">
+       <div class="ac-modes">${['off','cool','heat'].map((m,k)=>btn(i,m,k===0?'关':k===1?'制冷':'制热',k?modes[m]:'关闭',ok&&a.hvac_modes?.includes(m)===true,active&&m===state?'sel'+(m==='cool'?' cool':''):'')).join('')}</div>
+       <div class="ac-stepper">${btn(i,'minus',icon('minus'),'降温',active&&valid(a.temperature)&&a.temperature>a.min_temp)}<span>${active?deg(a.temperature):'—'}</span>${btn(i,'plus',icon('plus'),'升温',active&&valid(a.temperature)&&a.temperature<a.max_temp)}</div>
+     </div>
+   </div>`;
+ }
  light(i){
    const on=this.state(i)?.state==='on',dim=this.canDim(i),ok=this.ok(i),level=on?this.attr(i).brightness:0;
    const v=valid(level)?Math.round(level/2.55):null;
    const text=!ok?'不可用':on?dim&&v!==null?'亮度 '+pct(v):'已开启':'已关闭';
    const name=this.name(i);
-   return `<div class="panel ${on?'on ':''}${dim?'dim':''}">${btn(i,'toggle',sym(fixtures[i-10])+'<div class="caption">'+name+'<span class="sub">'+text+'</span></div>',name,ok,'tile')}${dim?slider(i,name+'亮度',v??0,ok):''}</div>`;
- }
- ac(i){
-   const a=this.attr(i),ok=this.ok(i),state=this.state(i)?.state,active=ok&&state!=='off',name=this.name(i);
-   const mode=modes[state]||'不可用';
-   const head=`${sym('air')}<div class="grow caption">${name}<span class="sub">${ok&&valid(a.current_temperature)?'室温 '+deg(a.current_temperature)+' · ':''}${ok?mode:'不可用'}</span></div><span class="temp ${active?'':'off'}">${ok?active?deg(a.temperature):'关':'—'}</span>`;
-   const controls=['off','cool','heat'].map((m,k)=>btn(i,m,k===0?'关':k===1?'制冷':'制热',k?modes[m]:'关闭',ok&&a.hvac_modes?.includes(m)===true,k?'hv'+(active&&m===state?' sel':''):'')).join('');
-   return '<div class="panel ac '+(active?'active':'')+'">'+btn(i,'info',head,name,true,'hdr')+'<div class="ctrl">'+controls+btn(i,'minus',icon('minus'),'降温',active&&valid(a.temperature)&&a.temperature>a.min_temp)+btn(i,'plus',icon('plus'),'升温',active&&valid(a.temperature)&&a.temperature<a.max_temp)+'</div></div>';
+   return `<div class="panel light-card ${on?'on ':''}${dim?'dim':''}">${btn(i,'toggle',sym(fixtures[i-10])+'<div class="txt"><div class="caption">'+name+'</div><span class="sub">'+text+'</span></div>',name,ok,'light-btn')}${dim?slider(i,name+'亮度',v??0,ok):''}</div>`;
  }
  cover(i){
    const rack=i===7,a=this.attr(i),ok=this.ok(i),pos=a.current_position;
    const text=ok?valid(pos)?rack?'高度 '+pct(pos):pos===0?'已关闭':'已开 '+pct(pos):'查看详情':'不可用';
    const controls='<div class="ctrl">'+['open','stop','close'].map((act,k)=>btn(i,act,icon((rack?['up','stop','down']:['left','stop','right'])[k]),['打开','停止','关闭'][k],ok&&!!(a.supported_features&[1,8,2][k]))).join('')+'</div>';
-   const label=sym(rack?'rack':'curtain')+'<div class="caption">'+this.name(i)+'<span class="sub">'+text+'</span></div>';
-   if(rack)return '<div class="panel rack"><div class="hdr">'+btn(i,'info',label,this.name(i),true,'hdr grow')+controls+'</div>'+slider(i,'晾衣机高度',pos||0,ok&&valid(pos)&&!!(a.supported_features&4))+'</div>';
-   return '<div class="panel curtain">'+btn(i,'info',label,this.name(i),true,'hdr')+controls+'</div>';
+   const label=sym(rack?'rack':'curtain')+'<div class="txt"><div class="caption">'+this.name(i)+'</div><span class="sub">'+text+'</span></div>';
+   if(rack)return `<div class="panel rack-card"><div class="rack-hdr">${btn(i,'info',label,this.name(i),true,'hdr-btn')}${controls}</div>${slider(i,'晾衣机高度',pos||0,ok&&valid(pos)&&!!(a.supported_features&4))}</div>`;
+   return `<div class="panel curtain-card">${btn(i,'info',label,this.name(i),true,'hdr-btn')}${controls}</div>`;
  }
- bath(i){
-   const active=this.ok(i)&&this.state(i).state!=='off';
-   const label=!this.ok(i)?'不可用':active?this.attr(i).preset_mode||'已开启':'已关闭';
-   return '<div class="panel '+(active?'onair':'')+'">'+btn(i,'info',sym('fan')+'<div class="caption">'+this.name(i)+'<span class="sub">'+esc(label)+'　›</span></div>',this.name(i)+'模式',true,'tile')+'</div>';
+ bathTile(i){
+   const ok=this.ok(i),active=ok&&this.state(i).state!=='off';
+   const label=!ok?'不可用':active?this.attr(i).preset_mode||'已开启':'已关闭';
+   return `<div class="panel ${active?'on-bath':''}">${btn(i,'info',`<div class="app-top">${sym('fan')}<span class="badge-dot">模式 ›</span></div><div class="app-body"><div class="caption">${this.name(i)}</div><span class="sub">${esc(label)}</span></div>`,this.name(i)+'模式',true,'app-tile')}</div>`;
+ }
+ coffeeTile(){
+   const c=this.cfg.coffee;
+   if(!c)return '';
+   const ok=this.entityOk(c.switch),on=ok&&this.entityState(c.switch).state==='on';
+   const pNum=this.entityOk(c.power)?Number(this.entityState(c.power).state):NaN;
+   const eNum=this.entityOk(c.energy)?Number(this.entityState(c.energy).state):NaN;
+   const pTxt=valid(pNum)?Math.round(pNum)+' W':'—';
+   const eTxt=valid(eNum)?' · '+eNum.toFixed(1)+' kWh':'';
+   const name=esc(c.name||this.entityState(c.switch)?.attributes?.friendly_name||'咖啡机');
+   return `<div class="panel ${on?'on-coffee':''}"><button type="button" class="app-tile" data-coffee="1" aria-pressed="${on}" ${ok?'':'disabled'}><div class="app-top">${sym('coffee')}<span class="badge-dot">${pTxt}</span></div><div class="app-body"><div class="caption">${name}</div><span class="sub">${!ok?'不可用':on?'已开启':'已关闭'}${eTxt}</span></div></button></div>`;
  }
  render(){
    if(!this.isConnected||!this.cfg||!this.h||this.drag)return;
-   const offset=this.screen.querySelector('.hourly')?.scrollLeft||0;
+   const hourlyOffset=this.dialog.querySelector('.hourly')?.scrollLeft||0;
    const count=fixtures.filter((_,i)=>this.state(i+10)?.state==='on').length;
-   this.screen.innerHTML=defs()+this.header(count)+
-    '<nav class="jump" aria-label="快速定位"><button data-jump="0">卫浴与天气</button><button data-jump="1">灯光</button><button data-jump="2">空调与窗帘</button></nav><main>'+
-    column('卫浴与天气','left',this.weather()+this.cover(7)+'<div class="pair">'+this.bath(8)+this.bath(9)+'</div>')+
-    column('全屋照明','middle',fixtures.map((_,i)=>this.light(i+10)).join(''),count+' / 12 开启')+
-    column('空调与窗帘','right',[22,23,24,25].map(i=>this.ac(i)).join('')+'<div class="pair">'+this.cover(26)+this.cover(27)+'</div>')+
-    '</main><div class="hint" role="status"></div>';
+   const hasFloor=Array.isArray(this.cfg.floor_heating)&&this.cfg.floor_heating.length>0;
+   const hasCoffee=!!this.cfg.coffee;
+   const cPower=hasCoffee&&this.entityOk(this.cfg.coffee.power)?Number(this.entityState(this.cfg.coffee.power).state):NaN;
+   const cOn=hasCoffee&&this.entityState(this.cfg.coffee.switch)?.state==='on';
+   const appMeta=hasCoffee?(cOn&&valid(cPower)?'咖啡机 '+Math.round(cPower)+'W':'3 台设备'):'2 台浴霸';
+   const climateBody=hasFloor?this.cfg.floor_heating.map((r,idx)=>this.roomCard(r,idx)).join(''):[22,23,24,25].map(i=>this.legacyAc(i)).join('');
+   const climateCtrl=hasFloor?`<div class="seg" role="group" aria-label="温控显示切换"><button type="button" data-climate-view="floor" aria-pressed="${this.climateView==='floor'}">地暖</button><button type="button" data-climate-view="ac" aria-pressed="${this.climateView==='ac'}">空调</button></div>`:'';
+
+   this.content.innerHTML=defs()+this.header(count)+`
+     <nav class="jump-bar" aria-label="快速定位">
+       <button type="button" class="${this.activeJump==='lights'?'active':''}" data-jump="lights">照明 (${count})</button>
+       <button type="button" class="${this.activeJump==='climate'?'active':''}" data-jump="climate">温控</button>
+       <button type="button" class="${this.activeJump==='curtains'?'active':''}" data-jump="curtains">设备与窗帘</button>
+     </nav>
+     <main>
+       <div class="col col-left">
+         <section class="sec-block grow sec-climate" aria-label="全屋温控">
+           <div class="sec-head"><h2>全屋温控</h2>${climateCtrl}</div>
+           <div class="room-list">${climateBody}</div>
+         </section>
+         <section class="sec-block sec-appliances" aria-label="卫浴与电器">
+           <div class="sec-head"><h2>${hasCoffee?'卫浴与电器':'卫浴'}</h2><span class="meta">${appMeta}</span></div>
+           <div class="appliance-grid ${hasCoffee?'':'two'}">${this.bathTile(8)}${this.bathTile(9)}${this.coffeeTile()}</div>
+         </section>
+       </div>
+       <div class="col col-right">
+         <section class="sec-block grow sec-lights" aria-label="全屋照明">
+           <div class="sec-head"><h2>全屋照明</h2><span class="meta">${count} / ${fixtures.length} 开启</span></div>
+           <div class="light-grid">${fixtures.map((_,i)=>this.light(i+10)).join('')}</div>
+         </section>
+         <section class="sec-block sec-curtains" aria-label="窗帘与晾衣">
+           <div class="sec-head"><h2>窗帘与晾衣</h2></div>
+           <div class="curtain-stack">
+             ${this.cover(7)}
+             <div class="curtain-pair">${this.cover(26)}${this.cover(27)}</div>
+           </div>
+         </section>
+       </div>
+     </main>`;
    this.clock();
-   const row=this.screen.querySelector('.hourly');if(row&&offset)row.scrollLeft=offset;
+   if(this.dialog.open){
+     this.dialog.innerHTML=`<div class="sheet-head"><h3>${esc(this.cfg.city||'天气')}预报</h3><button type="button" class="sheet-close" data-close-sheet>关闭</button></div>${this.weather()}`;
+     const row=this.dialog.querySelector('.hourly');if(row&&hourlyOffset)row.scrollLeft=hourlyOffset;
+   }
  }
 }
 if(!customElements.get('assist-lake'))customElements.define('assist-lake',AssistLake);
