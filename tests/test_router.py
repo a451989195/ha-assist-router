@@ -2372,3 +2372,113 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(sys.modules, {"homeassistant.components.stt": MagicMock()}):
             from custom_components.assist_router.stt import failure_reason
         self.assertEqual(failure_reason(streaming.StreamError("Provider error")), "provider_error")
+
+    async def test_cover_multi_feedback_and_transitions(self):
+        from custom_components.assist_router import proposals
+
+        self.r.options.update(model_first=True, autonomous=True, fuzzy_direct=True)
+        cloth = NS(
+            name="客厅布帘窗帘电机",
+            entity_id="cover.living_cloth",
+            state="open",
+            last_updated=1,
+            attributes={"device_class": "curtain", "supported_features": 15, "current_position": 100},
+        )
+        sheer = NS(
+            name="客厅纱帘窗帘电机",
+            entity_id="cover.living_sheer",
+            state="open",
+            last_updated=1,
+            attributes={"device_class": "curtain", "supported_features": 15, "current_position": 100},
+        )
+        fan = NS(name="书房风扇", entity_id="fan.study", state="on", last_updated=1, attributes={})
+        states = {cloth.entity_id: cloth, sheer.entity_id: sheer, fan.entity_id: fan}
+        self.r.hass.states.async_all.side_effect = lambda d: [
+            s for s in states.values() if s.entity_id.startswith(d + ".")
+        ]
+        self.r.hass.states.get.side_effect = states.get
+
+        def auto_model(specs):
+            async def _mock(text, mode, history):
+                import json
+
+                if mode == "dispatch":
+                    return {"kind": "devices", "context": False}
+                devices = json.loads(text)["devices"]
+                actions = []
+                for name, act in specs:
+                    idx = next(i for i, d in enumerate(devices) if d["name"] == name)
+                    actions.append({"index": idx, "action": act})
+                return {"kind": "execute", "actions": actions}
+
+            return _mock
+
+        def last_speech():
+            return intent.IntentResponse().async_set_speech.call_args.args[0]
+
+        empty_reg = NS(async_get=lambda _eid: None, entities={})
+        with (
+            patch.object(proposals.entity_registry, "async_get", return_value=empty_reg),
+            patch.object(proposals.device_registry, "async_get", return_value=empty_reg),
+            patch("custom_components.assist_router.conversation.asyncio.sleep", new=AsyncMock()),
+        ):
+            # 1) Both curtains stay open past poll window -> single grouped honest reply, no "。，"
+            self.r.model.side_effect = auto_model([("客厅布帘", "close"), ("客厅纱帘", "close")])
+            self.call.side_effect = AsyncMock()
+            await self.say("关闭所有窗帘。", "cv1")
+            self.assertEqual(self.call.await_count, 2)
+            self.assertEqual(last_speech(), "已发出关闭指令：客厅布帘、客厅纱帘，状态稍后同步。")
+            self.assertNotIn("。，", last_speech())
+
+            # 2) Both curtains report "closing" -> grouped moving feedback
+            async def set_closing(d, svc, data, **kwargs):
+                states[data["entity_id"]].state = "closing"
+
+            self.call.side_effect = set_closing
+            await self.say("关闭所有窗帘。", "cv2")
+            self.assertEqual(last_speech(), "客厅布帘、客厅纱帘正在关闭。")
+
+            # 3) Mixed outcomes: one closed, one moving via current_position decrease
+            cloth.state = "open"
+            cloth.attributes["current_position"] = 100
+            sheer.state = "open"
+            sheer.attributes["current_position"] = 100
+
+            async def set_mixed(d, svc, data, **kwargs):
+                eid = data["entity_id"]
+                if eid == cloth.entity_id:
+                    cloth.state = "closed"
+                    cloth.attributes["current_position"] = 0
+                else:
+                    sheer.attributes["current_position"] = 85
+
+            self.call.side_effect = set_mixed
+            await self.say("关闭所有窗帘。", "cv3")
+            self.assertEqual(last_speech(), "客厅布帘已关闭，客厅纱帘正在关闭。")
+
+            # 4) Both reach "closed" -> grouped done feedback
+            cloth.state = "open"
+            sheer.state = "open"
+
+            async def set_closed(d, svc, data, **kwargs):
+                states[data["entity_id"]].state = "closed"
+
+            self.call.side_effect = set_closed
+            await self.say("关闭所有窗帘。", "cv4")
+            self.assertEqual(last_speech(), "客厅布帘、客厅纱帘已关闭。")
+
+            # 5) Single unconfirmed fan includes device name and action
+            self.r.model.side_effect = auto_model([("书房风扇", "off")])
+            self.call.side_effect = AsyncMock()
+            await self.say("关闭书房风扇", "cv5")
+            self.assertEqual(last_speech(), "已发出关闭书房风扇指令，尚未确认状态。")
+
+        # 6) format_status translates opening/closing for curtain and airer
+        curtain_item = NS(eid="cover.c", label="客厅布帘", info={"domain": "cover", "role": "curtain", "state": "closing"})
+        airer_item = NS(eid="cover.a", label="晾衣机", info={"domain": "cover", "role": "airer", "state": "opening"})
+        self.assertEqual(self.r.format_status(curtain_item), "客厅布帘正在关闭")
+        self.assertEqual(self.r.format_status(airer_item), "晾衣机正在升起")
+        # 7) _join_sentences removes duplicate "。，"
+        from custom_components.assist_router.conversation import _join_sentences
+        self.assertEqual(_join_sentences(["主卫灯已关闭", "主卫浴霸已切换到干燥。"]), "主卫灯已关闭，主卫浴霸已切换到干燥。")
+        self.assertEqual(_join_sentences(["已发出指令。", "已发出指令。"]), "已发出指令。")

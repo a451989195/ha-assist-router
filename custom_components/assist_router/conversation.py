@@ -92,6 +92,45 @@ BATH_ON = ("打开", "开启", "启动", "开")
 BATH_OFF = ("关闭", "关掉", "停止", "停", "关")
 
 
+def _join_sentences(parts):
+    cleaned = []
+    for part in parts:
+        text = (part or "").strip().rstrip("。；，,")
+        if text and text not in cleaned:
+            cleaned.append(text)
+    return ("，".join(cleaned) + "。") if cleaned else ""
+
+
+def _format_cover_results(outcomes):
+    if len(outcomes) == 1:
+        kind, label, word = outcomes[0]
+        if kind in ("done", "moving"):
+            return f"{label}{word}。"
+        if kind == "sent":
+            return f"已发出{word}{label}指令，状态稍后同步。"
+        return word if word.endswith("。") else word + "。"
+    groups = []
+    index = {}
+    for kind, label, word in outcomes:
+        if kind in ("done", "moving", "sent"):
+            key = (kind, word)
+            if key not in index:
+                index[key] = len(groups)
+                groups.append((kind, word, []))
+            groups[index[key]][2].append(label)
+        else:
+            groups.append(("raw", word, []))
+    parts = []
+    for kind, word, labels in groups:
+        if kind in ("done", "moving"):
+            parts.append(f"{'、'.join(labels)}{word}")
+        elif kind == "sent":
+            parts.append(f"已发出{word}指令：{'、'.join(labels)}，状态稍后同步")
+        else:
+            parts.append(word)
+    return _join_sentences(parts)
+
+
 def bath_name(label):
     name = names(label)
     room = name.removesuffix("浴霸")
@@ -768,19 +807,28 @@ class Router(conversation.ConversationEntity):
                     for i, _ in pair_items
                 ):
                     return reply("设备或权限已变化，未操作。")
-                results = []
-                for m_item, m_op in pair_items:
-                    if m_op == "status":
-                        results.append(self.format_status(m_item))
-                    elif m_item.info["domain"] == "light":
-                        results.append(
-                            await self.execute_light_quick(m_item, m_op, u.context)
-                        )
-                    else:
-                        results.append(
-                            await self.execute_simple(m_item, m_op, u.context)
-                        )
-                answer = "，".join(results)
+                if all(
+                    i.info["domain"] == "cover" and o != "status"
+                    for i, o in pair_items
+                ):
+                    outcomes = await asyncio.gather(
+                        *(self._execute_cover(i, o, u.context) for i, o in pair_items)
+                    )
+                    answer = _format_cover_results(outcomes)
+                else:
+                    results = []
+                    for m_item, m_op in pair_items:
+                        if m_op == "status":
+                            results.append(self.format_status(m_item))
+                        elif m_item.info["domain"] == "light":
+                            results.append(
+                                await self.execute_light_quick(m_item, m_op, u.context)
+                            )
+                        else:
+                            results.append(
+                                await self.execute_simple(m_item, m_op, u.context)
+                            )
+                    answer = _join_sentences(results)
                 self.remember(key, history=record(answer))
                 return reply(answer, continuous)
             if action in ("ask", "chat") or confirmed:
@@ -1275,11 +1323,14 @@ class Router(conversation.ConversationEntity):
                 more = f"等{len(lit)}盏灯" if len(lit) > 4 else f"共{len(lit)}盏灯"
                 return f"全屋目前有{sample}{more}开着"
         status = info["state"]
+        is_airer = info.get("role") == "airer"
         word = {
             "on": "开着",
             "off": "关着",
-            "open": "已升起" if info.get("role") == "airer" else "已打开",
-            "closed": "已降下" if info.get("role") == "airer" else "已关闭",
+            "open": "已升起" if is_airer else "已打开",
+            "closed": "已降下" if is_airer else "已关闭",
+            "opening": "正在升起" if is_airer else "正在打开",
+            "closing": "正在降下" if is_airer else "正在关闭",
         }.get(status, status)
         answer = item.label + word
         if "brightness_pct" in info:
@@ -1332,6 +1383,67 @@ class Router(conversation.ConversationEntity):
         except (HomeAssistantError, TimeoutError):
             return item.label + "执行未确认"
         return item.label + "未确认"
+
+    async def _execute_cover(self, item, op, context):
+        is_airer = item.info.get("role") == "airer"
+        try:
+            if op == "stop":
+                await self.hass.services.async_call(
+                    "cover", "stop_cover", {"entity_id": item.eid}, blocking=True, context=context
+                )
+                return ("raw", item.label, item.label + "已停止。")
+            if isinstance(op, tuple) and op[0] == "position":
+                pos = op[1]
+                await self.hass.services.async_call(
+                    "cover",
+                    "set_cover_position",
+                    {"entity_id": item.eid, "position": pos},
+                    blocking=True,
+                    context=context,
+                )
+                return ("raw", item.label, f"{item.label}正在调到百分之{pos}。")
+            service, expected, trans, verb, done_word, moving_word = {
+                "open": (
+                    "open_cover",
+                    "open",
+                    "opening",
+                    "升起" if is_airer else "打开",
+                    "已升起" if is_airer else "已打开",
+                    "正在升起" if is_airer else "正在打开",
+                ),
+                "close": (
+                    "close_cover",
+                    "closed",
+                    "closing",
+                    "降下" if is_airer else "关闭",
+                    "已降下" if is_airer else "已关闭",
+                    "正在降下" if is_airer else "正在关闭",
+                ),
+            }[op]
+            before = self.hass.states.get(item.eid)
+            before_pos = before.attributes.get("current_position") if before else None
+            await self.hass.services.async_call(
+                "cover", service, {"entity_id": item.eid}, blocking=True, context=context
+            )
+            for _ in range(20):
+                state = self.hass.states.get(item.eid)
+                if state:
+                    if state.state == expected:
+                        return ("done", item.label, done_word)
+                    pos = state.attributes.get("current_position")
+                    moved = (
+                        isinstance(before_pos, (int, float))
+                        and isinstance(pos, (int, float))
+                        and not isinstance(before_pos, bool)
+                        and not isinstance(pos, bool)
+                        and ((pos > before_pos) if op == "open" else (pos < before_pos))
+                    )
+                    if state.state == trans or moved:
+                        return ("moving", item.label, moving_word)
+                await asyncio.sleep(0.1)
+            return ("sent", item.label, verb)
+        except (HomeAssistantError, TimeoutError):
+            return ("raw", item.label, f"{item.label}执行未确认。")
 
     async def execute_simple(self, item, op, context):
         domain = item.info["domain"]
@@ -1441,37 +1553,7 @@ class Router(conversation.ConversationEntity):
                     return "已发出指令，尚未确认" + item.label + "状态。"
             return "未支持该空调操作。"
         if domain == "cover":
-            is_airer = item.info.get("role") == "airer"
-            if op == "stop":
-                await self.hass.services.async_call(
-                    "cover", "stop_cover", {"entity_id": item.eid}, blocking=True, context=context
-                )
-                return item.label + "已停止。"
-            if isinstance(op, tuple) and op[0] == "position":
-                pos = op[1]
-                await self.hass.services.async_call(
-                    "cover",
-                    "set_cover_position",
-                    {"entity_id": item.eid, "position": pos},
-                    blocking=True,
-                    context=context,
-                )
-                return f"{item.label}正在调到百分之{pos}。"
-            service, expected = {
-                "open": ("open_cover", "open"),
-                "close": ("close_cover", "closed"),
-            }[op]
-            await self.hass.services.async_call(
-                "cover", service, {"entity_id": item.eid}, blocking=True, context=context
-            )
-            for _ in range(10):
-                state = self.hass.states.get(item.eid)
-                if state and state.state == expected:
-                    if is_airer:
-                        return item.label + ("已升起" if expected == "open" else "已降下")
-                    return item.label + ("已打开" if expected == "open" else "已关闭")
-                await asyncio.sleep(0.1)
-            return "已发出指令，尚未确认设备状态。"
+            return _format_cover_results([await self._execute_cover(item, op, context)])
         service, expected = {
             ("fan", "on"): ("turn_on", "on"),
             ("fan", "off"): ("turn_off", "off"),
@@ -1488,4 +1570,4 @@ class Router(conversation.ConversationEntity):
                     "已打开" if expected == "on" else "已关闭"
                 )
             await asyncio.sleep(0.1)
-        return "已发出指令，尚未确认设备状态。"
+        return f"已发出{'打开' if op == 'on' else '关闭'}{item.label}指令，尚未确认状态。"
