@@ -1096,11 +1096,9 @@ const energyStyle = `
 .energy-screen .plots{display:grid;gap:14px}
 .energy-screen .plot{padding:10px 16px;min-width:0;--primary-text-color:#fff;--secondary-text-color:#ffffffbb;--divider-color:#ffffff26;--card-background-color:transparent;--ha-card-background:transparent;--ha-card-border-width:0px;--ha-card-box-shadow:none;--ha-card-border-radius:0px}
 .energy-screen .plot h2{margin:0 0 10px;padding:0;flex-wrap:wrap}
-.energy-screen .totals{display:flex;flex-wrap:wrap;gap:6px 12px;color:var(--sub);font-size:12px;font-weight:500;margin-left:auto}
-.energy-screen .totals b{color:white;font-weight:560}
 .energy-screen .native{min-width:0;min-height:130px;color:var(--sub);display:grid;align-items:center}
 .energy-screen .native>*{min-width:0}
-.energy-screen .trend{display:grid;grid-template-columns:32px 1fr;gap:7px;font-size:11px}
+.energy-screen .trend{position:relative;display:grid;grid-template-columns:32px 1fr;gap:7px;font-size:11px}
 .energy-screen .scale{display:flex;flex-direction:column;justify-content:space-between;text-align:right;height:112px}
 .energy-screen .days{display:flex;height:112px;background:linear-gradient(to bottom,var(--line) 1px,transparent 1px) 0 0/100% 25%;border-bottom:1px solid var(--line)}
 .energy-screen .days button{flex:1;min-width:0;display:flex;align-items:end;justify-content:center;gap:2%;height:100%;position:relative}
@@ -1111,8 +1109,11 @@ const energyStyle = `
 .energy-screen .days small{position:absolute;top:100%;padding-top:5px;font-size:11px;white-space:nowrap}
 .energy-screen .days button:first-child small{left:0}
 .energy-screen .days button:last-child small{right:0}
-.energy-screen .detail{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 12px;margin-top:26px;font-size:12px;color:white}
-.energy-screen .detail i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+.energy-screen .legend{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 12px;margin-top:26px;font-size:12px;color:white}
+.energy-screen .tip{position:absolute;z-index:2;top:50%;transform:translateY(-50%);pointer-events:none;background:rgba(19,21,42,.96);border:1px solid #ffffff38;border-radius:10px;padding:7px 10px;color:white;box-shadow:0 4px 14px #0003;font-size:12px;line-height:20px;white-space:nowrap}
+.energy-screen .tip div{display:flex;align-items:center}
+.energy-screen .tip strong{margin-left:auto;padding-left:12px}
+.energy-screen .legend i,.energy-screen .tip i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
 .energy-screen .notice{padding:24px;text-align:center}
 #screen.energy-screen.energy-narrow{padding:12px 14px max(24px,env(safe-area-inset-bottom))}
 .energy-screen.energy-narrow header{min-height:60px}
@@ -1124,7 +1125,6 @@ const energyStyle = `
 .energy-screen.energy-narrow .meter .reading{font-size:29px}
 .energy-screen.energy-narrow .plot{padding:12px 10px}
 .energy-screen.energy-narrow .plot h2{font-size:18px}
-.energy-screen.energy-narrow .totals{width:100%;margin:0}
 .energy-screen.energy-narrow .title svg{width:26px;height:26px}
 
 /* Four compact meter cards; the original three-meter configuration remains supported. */
@@ -1161,6 +1161,7 @@ class AssistLakeEnergy extends HTMLElement {
      if(!w)return;
      if(!forceTop&&w===this._lastW)return;
      this._lastW=w;
+     this.dismissTip();
      this.screen.classList.toggle('energy-narrow',w<720);
      this.screen.classList.toggle('energy-tiny',w<350);
      if(window.scrollY>=0){
@@ -1171,6 +1172,10 @@ class AssistLakeEnergy extends HTMLElement {
        }
      }
    };
+   this.dismissTip=()=>this.screen.querySelectorAll('.tip:not([hidden])').forEach(tip=>{
+     tip.hidden=true;
+     tip.parentElement.querySelector('.selected')?.classList.remove('selected');
+   });
    this.onWinResize=()=>this.resize(false);
    this.onOrient=()=>{this._scheduleSettle()};
    this.observer=new ResizeObserver(this.onWinResize);
@@ -1193,12 +1198,12 @@ class AssistLakeEnergy extends HTMLElement {
      history.pushState(null,'',this.config.home);
      window.dispatchEvent(new CustomEvent('location-changed'));
    };
-   this.screen.querySelector('.plots').innerHTML=config.plots.map(plot=>`<section class="panel plot"><h2>${esc(plot.title.replace(/\s*·\s*本月$/,''))} · 最近 30 天<span class="totals"></span></h2><div class="native"></div></section>`).join('');
+   this.screen.querySelector('.plots').innerHTML=config.plots.map(plot=>`<section class="panel plot"><h2>${esc(plot.title.replace(/\s*·\s*本月$/,''))} · 最近 30 天</h2><div class="native"></div></section>`).join('');
    this.update();
  }
  set hass(hass){this.h=hass;this.update()}
- connectedCallback(){this._lastW=0;this.observer.observe(this.view);window.addEventListener('resize',this.onWinResize);window.addEventListener('orientationchange',this.onOrient);this.timer=setInterval(()=>{this.update()},30000);this.resize(true);this._scheduleSettle();this.update()}
- disconnectedCallback(){this.observer.disconnect();window.removeEventListener('resize',this.onWinResize);window.removeEventListener('orientationchange',this.onOrient);this._clearSettle();clearInterval(this.timer)}
+ connectedCallback(){document.addEventListener("pointerdown",this.dismissTip,true);this._lastW=0;this.observer.observe(this.view);window.addEventListener('resize',this.onWinResize);window.addEventListener('orientationchange',this.onOrient);this.timer=setInterval(()=>{this.update()},30000);this.resize(true);this._scheduleSettle();this.update()}
+ disconnectedCallback(){document.removeEventListener("pointerdown",this.dismissTip,true);this.observer.disconnect();window.removeEventListener('resize',this.onWinResize);window.removeEventListener('orientationchange',this.onOrient);this._clearSettle();clearInterval(this.timer)}
  value(id){const state=this.h.states[id];return state&&state.state.trim()&&valid(Number(state.state))?esc(state.state):'—'}
  weekly(m,date){
    if(!m.statistic)return this.value(m.weekly);
@@ -1245,10 +1250,6 @@ class AssistLakeEnergy extends HTMLElement {
      const symbol=m.kind==='gas'?'flame':m.kind==='ev'?'ev':'home';
      return `<div class="panel meter" style="--meter-color:${esc(m.color)}"><div class="hdr"><div class="caption">${sym(symbol)}${esc(m.name)}</div></div><div class="reading">${this.value(m.daily)}<small>${unit}</small></div><footer><div><span>近 7 天</span><strong>${this.weekly(m,dates[i])}</strong></div><div><span>本月</span><strong>${this.value(m.monthly)}</strong></div></footer>${shared?'':'<span class="sub reading-date">'+esc(date)+'</span>'}</div>`;
    }).join('');
-   const plots=this.screen.querySelectorAll('.plot');
-   this.config.plots.forEach((plot,i)=>{
-     plots[i].querySelector('.totals').innerHTML='本月'+plot.totals.map(id=>`<b>${esc(this.h.states[id]?.attributes?.display||'—')}</b>`).join('');
-   });
    // Exclusive upper bound at midnight in Beijing, even on clients in another zone.
    const end=Math.floor((Date.now()+8*3600000)/86400000)*86400000-8*3600000;
    const key=[end,...dates].join('|');
@@ -1300,18 +1301,30 @@ class AssistLakeEnergy extends HTMLElement {
      return `<button aria-label="${d.date} ${text}">${bars}${i%6===0||i===29?'<small>'+label(d)+'</small>':''}</button>`;
    });
    const ticks=[4,3,2,1,0].map(n=>'<span>'+n*max/4+'</span>').join('');
-   slot.innerHTML=`<div><div class="trend"><div class="scale">${ticks}</div><div class="days">${buttons.join('')}</div></div><div class="detail"></div></div>`;
-   const controls=slot.querySelectorAll('button');
-   let selected;
-   const select=i=>{
-     if(i===selected)return;
-     selected=i;
-     controls.forEach((button,j)=>button.classList.toggle('selected',i===j));
-     const d=days[i];
-     slot.querySelector('.detail').innerHTML=label(d)+d.values.map((v,j)=>`<span><i style="background:${colors[j]}"></i>${names[j]} ${value(v)}</span>`).join('');
+   const keys=names.map((name,j)=>`<i style="background:${colors[j]}"></i>${name}`);
+   slot.innerHTML=`<div><div class="trend"><div class="scale">${ticks}</div><div class="days">${buttons.join('')}</div><div class="tip" role="tooltip" hidden></div></div><div class="legend">${keys.map(k=>'<span>'+k+'</span>').join('')}</div></div>`;
+   const tip=slot.querySelector('.tip');
+   const trend=slot.querySelector('.trend');
+   const position=button=>{
+     const x=button.getBoundingClientRect().left-trend.getBoundingClientRect().left;
+     const right=x+button.offsetWidth+6;
+     const limit=trend.clientWidth-tip.offsetWidth;
+     tip.style.left=Math.max(0,right<=limit?right:x-tip.offsetWidth-6)+'px';
    };
-   controls.forEach((button,i)=>button.onclick=button.onfocus=button.onmousemove=()=>select(i));
-   select(29);
+   slot.querySelectorAll('button').forEach((button,i)=>{
+     const show=()=>{
+       this.dismissTip();
+       button.classList.add('selected');
+       const d=days[i];
+       tip.innerHTML=`<b>${label(d)}</b>`+d.values.map((v,j)=>`<div>${keys[j]}<strong>${value(v)}</strong></div>`).join('');
+       tip.hidden=false;
+       position(button);
+     };
+     button.onclick=button.onfocus=show;
+     button.onpointerenter=e=>{if(e.pointerType==='mouse')show()};
+     button.onkeydown=e=>{if(e.key==='Escape')this.dismissTip()};
+   });
+   trend.onpointerleave=e=>{if(e.pointerType==='mouse')this.dismissTip()};
  }
  getCardSize(){return 8}
 }
